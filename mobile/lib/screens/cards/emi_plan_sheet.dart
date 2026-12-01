@@ -25,6 +25,7 @@ import '../../widgets/common/app_sheet.dart';
 import '../../widgets/common/state_views.dart';
 import '../../widgets/common/surface_card.dart';
 import '../../widgets/paid_for_field.dart';
+import 'emi_close_sheet.dart';
 
 enum _Payer { own, someone }
 
@@ -90,7 +91,6 @@ class _EmiPlanSheetState extends State<EmiPlanSheet> {
   late String? _accountId = _seed?.bankAccountId ?? widget.account?.id;
   late DateTime? _startDate = _seed?.startDate;
   late String? _categoryId = _seed?.categoryId;
-  late bool _closed = widget.plan?.isClosed ?? false;
 
   /// The purchase this plan converted (migration 022): it stays on the card,
   /// but the plan's instalments are the spending instead.
@@ -224,7 +224,8 @@ class _EmiPlanSheetState extends State<EmiPlanSheet> {
         startDate: _startDate,
         categoryId: _categoryId,
         notes: _notes.text,
-        isClosed: _closed,
+        // Closing and reopening have their own actions (Close EMI / Reopen EMI).
+        isClosed: widget.plan?.isClosed ?? false,
         bankAccountId: _showBank ? _accountId : widget.plan?.bankAccountId,
         pendingAmount:
             _showBank ? _amount(_pending) : widget.plan?.pendingAmount,
@@ -600,17 +601,12 @@ class _EmiPlanSheetState extends State<EmiPlanSheet> {
             decoration:
                 const InputDecoration(hintText: 'Anything worth remembering'),
           ),
-          if (editing) ...<Widget>[
-            const SizedBox(height: AppSpacing.md),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _closed,
-              onChanged: _saving ? null : (bool v) => setState(() => _closed = v),
-              title: Text('Closed', style: theme.textTheme.titleSmall),
-              subtitle: Text(
-                'Fully paid off; not offered for new instalments',
-                style: theme.textTheme.bodySmall,
-              ),
+          if (editing && saved != null) ...<Widget>[
+            const SizedBox(height: AppSpacing.lg),
+            _ClosureRow(
+              plan: saved,
+              enabled: !_saving,
+              onChanged: () => Navigator.of(context).pop(true),
             ),
           ],
         ],
@@ -633,6 +629,53 @@ class _EmiPlanSheetState extends State<EmiPlanSheet> {
     if (picked != null && mounted) {
       setState(() => _startDate = DateTime(picked.year, picked.month, picked.day));
     }
+  }
+}
+
+/// The plan's status, with Close EMI while it runs and Reopen EMI once
+/// closed. [onChanged] runs after either is done.
+class _ClosureRow extends StatelessWidget {
+  const _ClosureRow({required this.plan, required this.enabled, required this.onChanged});
+
+  final EmiPlan plan;
+  final bool enabled;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final EmiStatus status = context.watch<CreditCardProvider>().statusOf(plan);
+    final String line = plan.isClosed
+        ? emiClosedLine(plan, Formatters.dayDate)
+        : emiStatusLabel(plan, status);
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('Status', style: theme.textTheme.labelMedium),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(line, style: theme.textTheme.bodyMedium),
+            ],
+          ),
+        ),
+        AppButton(
+          label: plan.isClosed ? 'Reopen EMI' : 'Close EMI',
+          size: AppButtonSize.small,
+          variant: AppButtonVariant.secondary,
+          onPressed: !enabled
+              ? null
+              : () async {
+                  final Future<bool> action = plan.isClosed
+                      ? reopenEmi(context, plan)
+                      : showCloseEmiSheet(context, plan: plan).then((bool? v) => v == true);
+                  final bool changed = await action;
+                  if (changed) onChanged();
+                },
+        ),
+      ],
+    );
   }
 }
 

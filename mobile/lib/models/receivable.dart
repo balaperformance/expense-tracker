@@ -27,6 +27,8 @@ class Receivable {
     this.dueDate,
     this.note,
     this.createdAt,
+    this.acceptedOverpayment = 0,
+    this.waivedShortfall = 0,
   });
 
   final String id;
@@ -50,6 +52,14 @@ class Receivable {
   /// As stored (an ISO timestamp); only ever compared, never shown.
   final String? createdAt;
 
+  /// Extra received that the user accepted (migration 024): it settles the
+  /// claim instead of making it overpaid.
+  final double acceptedOverpayment;
+
+  /// What the user accepted as not coming back (migration 024): a claim
+  /// repaid that much short still reads as settled.
+  final double waivedShortfall;
+
   factory Receivable.fromMap(Map<String, dynamic> map) {
     final String? due = map['due_date'] as String?;
     final String person = ((map['person'] as String?) ?? '').trim();
@@ -63,8 +73,15 @@ class Receivable {
       dueDate: due == null || due.isEmpty ? null : AppDateUtils.parseDate(due),
       note: map['note'] as String?,
       createdAt: map['created_at'] as String?,
+      acceptedOverpayment: _money(map['accepted_overpayment']),
+      waivedShortfall: _money(map['waived_shortfall']),
     );
   }
+
+  /// A numeric column as sent: a number, or a string for numeric(14, 2).
+  static double _money(Object? value) => value is num
+      ? value.toDouble()
+      : (value is String ? double.tryParse(value) ?? 0 : 0);
 
   /// "Paid for Arun".
   String get title => 'Paid for $person';
@@ -160,6 +177,8 @@ class ClaimSummary {
     required this.repayments,
     required this.overdue,
     this.allowance = 0,
+    this.acceptedOverpayment = 0,
+    this.waivedShortfall = 0,
   });
 
   final Receivable receivable;
@@ -179,9 +198,16 @@ class ClaimSummary {
   final bool overdue;
 
   /// How far repayments may go past what is owed and still settle it
-  /// exactly: an EMI's rounding allowance (see [roundingAllowance]), 0 for
-  /// anything else.
+  /// exactly: an EMI's rounding allowance (see [roundingAllowance]) plus any
+  /// overpayment the user accepted, 0 for anything else.
   final double allowance;
+
+  /// Extra received that the user accepted (migration 024).
+  final double acceptedOverpayment;
+
+  /// The shortfall the user waived (migration 024): [outstanding] already
+  /// leaves it out.
+  final double waivedShortfall;
 }
 
 /// An EMI is billed to the paisa (₹9,907.34) but paid back in round rupees
@@ -205,6 +231,28 @@ ClaimStatus claimStatus(double principal, double received, [double allowance = 0
   return left >= -toCents(allowance) ? ClaimStatus.settled : ClaimStatus.overpaid;
 }
 
+/// A claim's figures under migration 024, in one place for every screen:
+/// what is owed (the principal less any waived shortfall), how far
+/// repayments may go past it (an EMI's [rounding] plus any accepted
+/// overpayment), what is left, and the status — the same sums the
+/// database's repayment check uses.
+({double owed, double allowance, double outstanding, ClaimStatus status}) claimFigures({
+  required double principal,
+  required double received,
+  double rounding = 0,
+  double acceptedOverpayment = 0,
+  double waivedShortfall = 0,
+}) {
+  final double owed = (toCents(principal) - toCents(waivedShortfall)) / 100;
+  final double allowance = (toCents(rounding) + toCents(acceptedOverpayment)) / 100;
+  return (
+    owed: owed,
+    allowance: allowance,
+    outstanding: (toCents(owed) - toCents(received)) / 100,
+    status: claimStatus(owed, received, allowance),
+  );
+}
+
 /// One summary per claim. Open claims first, then newest.
 List<ClaimSummary> summariseClaims({
   required List<Receivable> receivables,
@@ -226,19 +274,27 @@ List<ClaimSummary> summariseClaims({
     final double receivedTotal = received.fold<int>(
             0, (int sum, ClaimRepayment p) => sum + toCents(p.amount)) /
         100;
-    final double allowance = roundingAllowance(source);
-    final ClaimStatus status = claimStatus(principal, receivedTotal, allowance);
+    final ({double owed, double allowance, double outstanding, ClaimStatus status}) f =
+        claimFigures(
+      principal: principal,
+      received: receivedTotal,
+      rounding: roundingAllowance(source),
+      acceptedOverpayment: r.acceptedOverpayment,
+      waivedShortfall: r.waivedShortfall,
+    );
     final DateTime? due = r.dueDate;
     return ClaimSummary(
       receivable: r,
       source: source,
       principal: principal,
       received: receivedTotal,
-      outstanding: (toCents(principal) - toCents(receivedTotal)) / 100,
-      status: status,
+      outstanding: f.outstanding,
+      status: f.status,
       repayments: received,
-      overdue: status.isOpen && due != null && due.isBefore(today),
-      allowance: allowance,
+      overdue: f.status.isOpen && due != null && due.isBefore(today),
+      allowance: f.allowance,
+      acceptedOverpayment: r.acceptedOverpayment,
+      waivedShortfall: r.waivedShortfall,
     );
   }).toList();
   summaries.sort((ClaimSummary a, ClaimSummary b) {
@@ -350,6 +406,88 @@ String repaymentProblemMessage(RepaymentProblem problem, String left) => switch 
       RepaymentProblem.settled => 'This is already paid back in full.',
     };
 
+/// How a repayment compares with what is still owed.
+enum RepaymentDifferenceKind { exact, over, short }
+
+class RepaymentDifference {
+  const RepaymentDifference(this.kind, this.difference);
+
+  final RepaymentDifferenceKind kind;
+
+  /// How far [amount] is from what is owed; 0 when exact.
+  final double difference;
+}
+
+/// [amount] against [left] (what is still owed): more than [left] plus the
+/// [allowance] (an EMI's rounding, or an overpayment already accepted) is
+/// 'over' — the database refuses it unless the difference is accepted (024);
+/// less than [left] is 'short'; anything else is exact.
+RepaymentDifference repaymentDifference(double amount, double left, double allowance) {
+  final int a = toCents(amount);
+  final int owed = toCents(left < 0 ? 0 : left);
+  if (a > owed + toCents(allowance)) {
+    return RepaymentDifference(RepaymentDifferenceKind.over, (a - owed) / 100);
+  }
+  if (a < owed) return RepaymentDifference(RepaymentDifferenceKind.short, (owed - a) / 100);
+  return const RepaymentDifference(RepaymentDifferenceKind.exact, 0);
+}
+
+/// Close enough to be the same repayment: within ₹10 or 1% of what is owed,
+/// whichever is more. Offered as a match; saved only once the user accepts.
+bool isApproximate(double amount, double owed) {
+  final int diff = (toCents(amount) - toCents(owed)).abs();
+  final int tolerance = toCents(owed.abs()) ~/ 100;
+  return diff <= (tolerance > 1000 ? tolerance : 1000);
+}
+
+/// A repayment of [amount] a little short of [owed] — close enough
+/// ([isApproximate]) that the user may waive the rest and settle (024): the
+/// shortfall, else null.
+double? waivableShortfall(double amount, double owed) {
+  if (amount <= 0) return null;
+  final RepaymentDifference d = repaymentDifference(amount, owed, 0);
+  return d.kind == RepaymentDifferenceKind.short && isApproximate(amount, owed) ? d.difference : null;
+}
+
+/// "Settled · ₹1.56 extra accepted", "Settled · ₹0.44 waived" — a settled
+/// claim whose difference the user accepted; null otherwise.
+String? acceptedDifferenceLabel(ClaimSummary claim, String Function(double) format) {
+  if (claim.status != ClaimStatus.settled) return null;
+  if (toCents(claim.acceptedOverpayment) > 0) {
+    return 'Settled · ${format(claim.acceptedOverpayment)} extra accepted';
+  }
+  if (toCents(claim.waivedShortfall) > 0) {
+    return 'Settled · ${format(claim.waivedShortfall)} waived';
+  }
+  return null;
+}
+
+/// "Accept the difference?" — what the approval says, for a repayment of
+/// [amount] by [person] against [owed].
+({String title, String message, String action}) acceptDifferenceText({
+  required String person,
+  required double amount,
+  required double owed,
+  required String Function(double) format,
+}) {
+  final RepaymentDifference d = repaymentDifference(amount, owed, 0);
+  if (d.kind == RepaymentDifferenceKind.short) {
+    return (
+      title: 'Accept the difference?',
+      message: '$person sent ${format(amount)}, ${format(d.difference)} less than the '
+          '${format(owed)} owed. Record it and mark the rest as waived?',
+      action: 'Waive and settle',
+    );
+  }
+  return (
+    title: 'Accept the difference?',
+    message: '$person sent ${format(amount)}, ${format(d.difference)} more than the '
+        '${format(owed)} owed. Record the full ${format(amount)} as the repayment and mark '
+        'it settled? The extra is not income.',
+    action: 'Accept difference',
+  );
+}
+
 /// Total still owed across open claims.
 double totalOutstanding(List<ClaimSummary> claims) =>
     claims
@@ -360,8 +498,16 @@ double totalOutstanding(List<ClaimSummary> claims) =>
 /// The body of `record_bank_movement`'s p_treatment for money paid back
 /// against [receivableId] — what the engine's `treatmentPayload` builds for
 /// a repayment (the web app's services/receivables.ts sends the same).
-Map<String, Object?> repaymentTreatment(String receivableId) =>
-    <String, Object?>{'type': 'settlement', 'receivable_id': receivableId};
+///
+/// [acceptDifference]: the user accepted that it is more or less than what is
+/// owed (migration 024) — the database then settles the claim with the
+/// difference recorded instead of refusing it.
+Map<String, Object?> repaymentTreatment(String receivableId, {bool acceptDifference = false}) =>
+    <String, Object?>{
+      'type': 'settlement',
+      'receivable_id': receivableId,
+      if (acceptDifference) 'accept_difference': true,
+    };
 
 /// "Due in 3 days", "Due today", "Overdue by 1 day"; null when there is no
 /// due date or nothing is owed.

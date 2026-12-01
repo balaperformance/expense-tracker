@@ -176,6 +176,11 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
           context.read<PaymentMethodProvider?>()?.methods ?? const <PaymentMethod>[]);
   late String? _paymentMethodId = _suggestedMethod;
   late Map<String, Object?>? _settles = widget.row.settles;
+
+  /// The user accepted that this repayment differs from what it pays back:
+  /// more is kept as an accepted difference, a little less is waived
+  /// (migration 024).
+  late bool _acceptDifference = widget.row.acceptDifference;
   bool _submitted = false;
   late DateTime _date = widget.row.date;
   late bool _debit = widget.row.isDebit;
@@ -734,6 +739,17 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
         after < 0 &&
         (-after * 100).round() <= ((chosen?.allowance ?? 0) * 100).round();
     String money(double amount) => Formatters.currency(amount, currencyCode: currency);
+    // Since 024 a difference from what is owed can be accepted, on the user's say.
+    final bool canAccept = SchemaCapabilities.repaymentDifferences &&
+        chosen != null &&
+        chosen.target['type'] == 'claim' &&
+        value != null &&
+        value > 0;
+    final RepaymentDifference? difference = canAccept
+        ? repaymentDifference(value, chosen.left < 0 ? 0 : chosen.left, chosen.allowance)
+        : null;
+    final bool over = difference?.kind == RepaymentDifferenceKind.over;
+    final bool shortClose = canAccept && waivableShortfall(value, chosen.left) != null;
     return <Widget>[
       const FieldLabel('From', isRequired: true),
       TextField(
@@ -780,11 +796,33 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
                   ? 'This settles it — ${money(-after)} over, within the rounding allowed on an EMI.'
                   : after > 0
                   ? '${money(after)} still owed after this.'
-                  : '${money(-after)} more than is still owed. It may already be recorded — '
-                      'choose something else, or record it as a refund.',
+                  : over
+                      ? 'Repays ${money(difference!.difference)} more than ${chosen!.person} owes '
+                          '(${money(chosen.left < 0 ? 0 : chosen.left)}). Accept the difference?'
+                      : '${money(-after)} more than is still owed. It may already be recorded — '
+                          'choose something else, or record it as a refund.',
           style: theme.textTheme.labelSmall?.copyWith(
             color: after < 0 && !rounding ? ToneColors.warning(context) : null,
           ),
+        ),
+      ],
+      if (over || shortClose) ...<Widget>[
+        const SizedBox(height: AppSpacing.xs),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          value: _acceptDifference,
+          onChanged: (bool v) => setState(() {
+            _acceptDifference = v;
+            _error = null;
+          }),
+          title: Text(
+            over ? 'Accept difference' : 'Settle it — waive ${money(difference!.difference)}',
+            style: theme.textTheme.bodySmall,
+          ),
+          subtitle: over
+              ? Text('The full amount is the repayment; the extra is not income.',
+                  style: theme.textTheme.labelSmall)
+              : null,
         ),
       ],
     ];
@@ -869,9 +907,16 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
       final _SettleChoice? chosen = _chosen(_settleChoices(
           context.read<StatementImportProvider>(), claims, context.read<SettingsProvider>().currency));
       if (chosen != null &&
-          (value * 100).round() > (chosen.left * 100).round() + (chosen.allowance * 100).round()) {
-        setState(() => _error = 'This is more than is still owed on what it pays back. '
-            'It may already be recorded — choose something else, or record it as a refund.');
+          repaymentDifference(value, chosen.left < 0 ? 0 : chosen.left, chosen.allowance).kind ==
+              RepaymentDifferenceKind.over &&
+          !(_acceptDifference &&
+              SchemaCapabilities.repaymentDifferences &&
+              chosen.target['type'] == 'claim')) {
+        setState(() => _error = SchemaCapabilities.repaymentDifferences && chosen.target['type'] == 'claim'
+            ? 'This is more than is still owed on what it pays back. Accept the difference to '
+                'record it, or choose something else.'
+            : 'This is more than is still owed on what it pays back. '
+                'It may already be recorded — choose something else, or record it as a refund.');
         return;
       }
     }
@@ -915,9 +960,12 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
       if (_taggable && tags.join('\n') != row.tags.join('\n')) 'tags': tags,
       if (_kind == 'expense' && paidFor != row.reimbursable) 'reimbursable': paidFor,
       if ((paidFor || _kind == 'reimbursement') && person != row.person) 'person': person,
+      // An accepted difference (024) rides on what the row pays back, as the
+      // engine expects: a new amount then asks again.
       if (_kind == 'reimbursement' &&
-          _SettleChoice.keyOf(_settles) != _SettleChoice.keyOf(row.settles))
-        'settles': _settles,
+          (_SettleChoice.keyOf(_settles) != _SettleChoice.keyOf(row.settles) ||
+              _acceptDifference != row.acceptDifference))
+        'settles': _withAcceptDifference(_settles, _acceptDifference),
       if (personal != row.isPersonal) 'isPersonal': personal,
       if (_kind == 'expense' && (paidFor ? null : _emiPlanId) != row.emiPlanId)
         'emiPlanId': paidFor ? null : _emiPlanId,
@@ -929,6 +977,18 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
     }
     if (mounted) Navigator.of(context).pop('saved');
   }
+}
+
+/// [settles] with the accepted-difference flag set or cleared (024).
+Map<String, Object?>? _withAcceptDifference(Map<String, Object?>? settles, bool accept) {
+  if (settles == null) return null;
+  final Map<String, Object?> next = Map<String, Object?>.of(settles);
+  if (accept) {
+    next['acceptDifference'] = true;
+  } else {
+    next.remove('acceptDifference');
+  }
+  return next;
 }
 
 /// One thing a repayment in the review can pay back: something paid for

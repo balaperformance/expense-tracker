@@ -534,8 +534,11 @@ CardSummary summariseCard(
   final double limit = card.creditLimit > 0 ? card.creditLimit : 0;
 
   final BillingCycle currentCycle = cardCycleContaining(card, day);
+  // A bill or outstanding adjustment (023) is not a charge made in the cycle:
+  // it moves the outstanding but is never "charged so far".
   final double unbilled = _sum(own.where((CardEntry e) =>
       e.isCharge &&
+      !e.isStatementAdjustment &&
       !e.billingDate.isBefore(currentCycle.start) &&
       !e.billingDate.isAfter(currentCycle.end)));
 
@@ -1129,18 +1132,88 @@ double calculatedStatementBalance(
   return _fromCents(toCents(balance) - adjustment);
 }
 
-/// The Adjust bill sheet's live line: what the typed amount does to the bill.
+/// The Adjust bill sheet's live line: what the typed amount does to the bill
+/// — or, with [outstanding], to the outstanding (Adjust outstanding).
 String billAdjustmentLine(
   double calculated,
   double typed,
-  String Function(double) money,
-) {
+  String Function(double) money, {
+  bool outstanding = false,
+}) {
   final int difference = toCents(typed) - toCents(calculated);
-  if (difference > 0) return 'Adds ${money(_fromCents(difference))} to this bill';
-  if (difference < 0) return 'Lowers this bill by ${money(_fromCents(-difference))}';
-  return "Matches the app's figure";
+  if (difference > 0) {
+    return 'Adds ${money(_fromCents(difference))} ${outstanding ? 'to the outstanding' : 'to this bill'}';
+  }
+  if (difference < 0) {
+    return '${outstanding ? 'Lowers the outstanding' : 'Lowers this bill'} by ${money(_fromCents(-difference))}';
+  }
+  return outstanding ? 'Already matches' : "Matches the app's figure";
 }
 
 /// "Calculated by the app: ₹15,000.00 · confirmed from your statement".
 String billAdjustedLine(double calculated, String Function(double) money) =>
     'Calculated by the app: ${money(calculated)} · confirmed from your statement';
+
+
+// ---------------------------------------------------------------------------
+// Outstanding adjustments (023 reused): the card's outstanding confirmed on
+// any day, not only a statement's bill
+// ---------------------------------------------------------------------------
+
+/// Whether [date] is one of [card]'s statement dates (a cycle's last day).
+bool isStatementDay(CreditCard card, DateTime date) =>
+    _sameDay(cardCycleContaining(card, date).end, date);
+
+/// Whether [adjustment] is a statement's bill (dated on a cycle's last day)
+/// rather than the outstanding confirmed on some other day.
+bool isBillAdjustment(CardStatementAdjustment adjustment, CreditCard card) =>
+    isStatementDay(card, adjustment.statementDate);
+
+/// The card's outstanding at the end of [date]: its opening outstanding and
+/// every row billed on or before it — what an outstanding adjustment of that
+/// day sets.
+double cardOutstandingOn(CreditCard card, Iterable<CardEntry> entries, DateTime date) =>
+    statementBalanceOn(card.openingOutstanding, entries, date);
+
+/// [cardId]'s bill and outstanding adjustments, newest first.
+List<CardStatementAdjustment> adjustmentsOfCard(
+  Iterable<CardStatementAdjustment> adjustments,
+  String cardId,
+) =>
+    adjustments.where((CardStatementAdjustment a) => a.cardId == cardId).toList()
+      ..sort((CardStatementAdjustment a, CardStatementAdjustment b) =>
+          b.statementDate.compareTo(a.statementDate));
+
+/// "Bill · Statement of 20 Nov 2026", "Outstanding · 1 Dec · Tuesday".
+String cardAdjustmentTitle(
+  CardStatementAdjustment adjustment,
+  CreditCard card, {
+  required String Function(DateTime) statementDate,
+  required String Function(DateTime) day,
+}) =>
+    isBillAdjustment(adjustment, card)
+        ? 'Bill · Statement of ${statementDate(adjustment.statementDate)}'
+        : 'Outstanding · ${day(adjustment.statementDate)}';
+
+/// "Set to ₹16,000.00 · app had ₹15,000.00 · As per HDFC statement".
+String cardAdjustmentSubtitle(
+  CardStatementAdjustment adjustment,
+  String Function(double) money,
+) =>
+    <String>[
+      'Set to ${money(adjustment.targetBalance)}',
+      'app had ${money(adjustment.calculatedBalance)}',
+      if (adjustment.remarks != null) adjustment.remarks!,
+    ].join(' · ');
+
+/// An adjustment row as listed: "Outstanding adjustment" for one confirmed on
+/// a day that is not a statement date, else the row's own title.
+String cardEntryDisplayTitle(CardEntry entry, CreditCard card) {
+  if (!entry.isStatementAdjustment) return entry.title;
+  if (isStatementDay(card, entry.billingDate)) return entry.title;
+  final String title = entry.title;
+  return title.startsWith('Statement adjustment')
+      ? title.replaceFirst('Statement adjustment', 'Outstanding adjustment')
+      : 'Outstanding adjustment';
+}
+

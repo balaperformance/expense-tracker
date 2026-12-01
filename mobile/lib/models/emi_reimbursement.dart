@@ -92,27 +92,32 @@ List<EmiReimbursementOption> emiReimbursementOptions({
     }
     final List<EmiInstallment>? installments =
         card != null && entries != null ? installmentsOf(plan, entries, card) : null;
-    // The card's own rows when they were read; else what the claim says.
-    final double expected = installments != null
-        ? emiClaimPrincipal(plan.includeCharges, installments)
-        : (claim?.principal ?? 0);
     final double received = claim?.received ?? 0;
     final EmiInstallment? last =
         installments != null && installments.isNotEmpty ? installments.last : null;
     final List<EmiClaimInstallment> fromClaim =
         claim?.source?.installments ?? const <EmiClaimInstallment>[];
-    final double allowance = installments != null
-        ? emiRoundingPerInstallment * installments.length
-        : (claim?.allowance ?? emiRoundingPerInstallment * fromClaim.length);
+    // The card's own rows when they were read; else what the claim says —
+    // with the claim's accepted or waived difference (migration 024).
+    final ({double owed, double allowance, double outstanding, ClaimStatus status}) f =
+        claimFigures(
+      principal: installments != null
+          ? emiClaimPrincipal(plan.includeCharges, installments)
+          : (claim?.principal ?? 0),
+      received: received,
+      rounding: emiRoundingPerInstallment * (installments?.length ?? fromClaim.length),
+      acceptedOverpayment: claim?.acceptedOverpayment ?? 0,
+      waivedShortfall: claim?.waivedShortfall ?? 0,
+    );
     out.add(EmiReimbursementOption(
       plan: plan,
       card: card,
       claim: claim,
-      expected: expected,
+      expected: f.owed,
       received: received,
-      left: _fromCents(toCents(expected) - toCents(received)),
-      status: claimStatus(expected, received, allowance),
-      allowance: allowance,
+      left: f.outstanding,
+      status: f.status,
+      allowance: f.allowance,
       lastInstallment: last != null
           ? EmiClaimInstallment(
               date: last.date,

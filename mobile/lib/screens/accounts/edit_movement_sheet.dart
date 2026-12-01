@@ -30,6 +30,7 @@ import '../../widgets/common/money_text.dart';
 import '../../widgets/common/state_views.dart';
 import '../../widgets/common/surface_card.dart';
 import '../../widgets/tag_field.dart';
+import '../expenses/repayment_sheet.dart' show confirmAcceptDifference;
 
 /// What the edit sheet was closed with.
 enum EditMovementResult { saved, delete }
@@ -110,6 +111,9 @@ class _EditMovementSheetState extends State<EditMovementSheet> {
   bool _submitted = false;
   bool _busy = false;
   String? _error;
+
+  /// A short repayment closes its claim, the rest waived (migration 024).
+  bool _waive = false;
 
   List<LedgerEntry> _matches = const <LedgerEntry>[];
   bool _matchesLoading = false;
@@ -833,12 +837,17 @@ class _EditMovementSheetState extends State<EditMovementSheet> {
         statusTone = ToneColors.income(context);
       } else if (left > 0) {
         status = '${Formatters.currency(left, currencyCode: currency)} still owed after this.';
+      } else if (SchemaCapabilities.repaymentDifferences) {
+        status = '${Formatters.currency(-left, currencyCode: currency)} more than is still owed. '
+            'Saving asks you to accept the difference.';
+        statusTone = ToneColors.warning(context);
       } else {
         status = '${Formatters.currency(-left, currencyCode: currency)} more than is still owed. '
             'It may already be recorded — choose something else, or record it as a refund.';
         statusTone = ToneColors.warning(context);
       }
     }
+    final bool waivable = chosen != null && _canWaive(chosen, value);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -860,8 +869,27 @@ class _EditMovementSheetState extends State<EditMovementSheet> {
             style: theme.textTheme.labelSmall?.copyWith(color: statusTone),
           ),
         ],
+        if (waivable) ...<Widget>[
+          const SizedBox(height: AppSpacing.xs),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            value: _waive,
+            onChanged: _busy ? null : (bool v) => setState(() => _waive = v),
+            title: Text(
+              'Settle it — waive ${Formatters.currency(leftAfter(chosen, value!), currencyCode: currency)}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        ],
       ],
     );
+  }
+
+  /// A repayment a little short of what is owed may close the claim (024).
+  static bool _canWaive(SettleOption? option, double? amount) {
+    if (option == null || !SchemaCapabilities.repaymentDifferences) return false;
+    if (amount == null) return false;
+    return option.target.receivableId != null && waivableShortfall(amount, leftAfter(option, 0)) != null;
   }
 
   Future<void> _chooseSettlement(String label, List<SettleOption> options) async {
@@ -1003,6 +1031,7 @@ class _EditMovementSheetState extends State<EditMovementSheet> {
       return;
     }
     final MovementEditContext? data = _data;
+    bool acceptDifference = false;
     if (_kind == TreatmentKind.reimbursement && data != null) {
       final String currency = context.read<SettingsProvider>().currency;
       SettleOption? chosen;
@@ -1010,9 +1039,23 @@ class _EditMovementSheetState extends State<EditMovementSheet> {
         if (o.key == _settles?.key) chosen = o;
       }
       if (overpays(chosen, value)) {
-        setState(() => _error = 'This is more than is still owed on what it pays back. '
-            'It may already be recorded.');
-        return;
+        // Accepting the difference settles it (migration 024); else refused.
+        if (!SchemaCapabilities.repaymentDifferences) {
+          setState(() => _error = 'This is more than is still owed on what it pays back. '
+              'It may already be recorded.');
+          return;
+        }
+        final bool ok = await confirmAcceptDifference(
+          context,
+          person: chosen!.person ?? '',
+          amount: value,
+          owed: leftAfter(chosen, 0),
+          format: (double v) => Formatters.currency(v, currencyCode: currency),
+        );
+        if (!ok || !mounted) return;
+        acceptDifference = true;
+      } else if (_waive && _canWaive(chosen, value)) {
+        acceptDifference = true;
       }
     }
     final Map<String, Object?> request = buildTreatmentRequest(
@@ -1042,6 +1085,7 @@ class _EditMovementSheetState extends State<EditMovementSheet> {
                 names: _withDraft(),
               )
             : null,
+        acceptDifference: acceptDifference,
       );
       if (!mounted) return;
       if (tagError != null) {

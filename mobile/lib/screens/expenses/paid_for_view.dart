@@ -437,7 +437,12 @@ class PaidForCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
                     AppBadge(
-                      label: claim.status.label,
+                      // "Settled · ₹0.56 extra accepted" when a difference was accepted (024).
+                      label: acceptedDifferenceLabel(
+                            claim,
+                            (double v) => Formatters.currency(v, currencyCode: currency),
+                          ) ??
+                          claim.status.label,
                       icon: settled ? Icons.check_circle_rounded : null,
                       tone: tone,
                     ),

@@ -342,6 +342,7 @@ class StatementProvider extends AsyncProvider {
     required LedgerEntry entry,
     required Map<String, Object?> request,
     ({TagKind kind, List<String> names})? tags,
+    bool acceptDifference = false,
   }) async {
     if (!SchemaCapabilities.treatments) {
       throw const AppException(
@@ -361,6 +362,12 @@ class StatementProvider extends AsyncProvider {
       throw AppException(error.code == 'engineUnavailable'
           ? 'Changing how a transaction is recorded is available in the Android app.'
           : error.message);
+    }
+    // A repayment that differs from what is owed, accepted by the user (024).
+    if (acceptDifference &&
+        SchemaCapabilities.repaymentDifferences &&
+        payload['type'] == 'settlement') {
+      payload['accept_difference'] = true;
     }
     await _ledger.applyBankTreatment(entryId: entry.id, treatment: payload);
 

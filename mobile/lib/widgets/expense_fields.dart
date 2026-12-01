@@ -380,6 +380,8 @@ class ExpenseFields extends StatelessWidget {
 
   /// "Home loan · ₹36,000 pending": the plan and what is left on it.
   String _emiLabel(EmiPlan plan) {
+    // A closed plan no longer counts down: its status instead ("Completed").
+    if (plan.isClosed) return '${plan.title} · ${emiStatusLabel(plan, emiStatus(plan))}';
     final String? pending = emiPendingText(
       emiPendingLeft?.call(plan),
       (double v) => Formatters.currency(v, currencyCode: currency, compact: true),

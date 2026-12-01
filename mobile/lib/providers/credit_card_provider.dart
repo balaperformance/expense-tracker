@@ -149,9 +149,11 @@ class CreditCardProvider extends AsyncProvider {
       _emiPlans.where((EmiPlan p) => p.bankAccountId == accountId).toList();
 
   /// What is still to pay on [plan]: its pending amount less what was
-  /// recorded since it was set. Null when no pending amount was given.
-  double? pendingLeftFor(EmiPlan plan) =>
-      pendingLeft(plan.pendingAmount, _balances[plan.id]?.paid ?? 0);
+  /// recorded since it was set. Null when no pending amount was given, and
+  /// for a closed plan, which no longer counts anything down (025).
+  double? pendingLeftFor(EmiPlan plan) => plan.isClosed
+      ? null
+      : pendingLeft(plan.pendingAmount, _balances[plan.id]?.paid ?? 0);
 
   /// How many EMI expenses were recorded against [plan] since its pending
   /// amount was set.
@@ -240,6 +242,10 @@ class CreditCardProvider extends AsyncProvider {
             balance: balance,
             remarks: remarks,
           ));
+
+  /// [cardId]'s bill and outstanding adjustments, newest first.
+  List<CardStatementAdjustment> adjustmentsFor(String cardId) =>
+      adjustmentsOfCard(_statementAdjustments, cardId);
 
   /// Back to the bill the app's rows add up to.
   Future<bool> resetStatement(CardStatementAdjustment adjustment) =>
@@ -416,6 +422,48 @@ class CreditCardProvider extends AsyncProvider {
     return ok ? id : null;
   }
 
+  /// Closes [plan] on [on] for [reason] ('completed', 'settled',
+  /// 'cancelled'): it is no longer offered for new expenses or matched by
+  /// card statement imports, and stops counting down what is pending. Every
+  /// instalment and payment stays as it is.
+  Future<bool> closePlan(EmiPlan plan, {required DateTime on, required String reason}) =>
+      _setPlanClosed(plan, close: true, on: on, reason: reason);
+
+  /// Reopens a closed [plan]: offered for new expenses and imports again.
+  Future<bool> reopenPlan(EmiPlan plan) => _setPlanClosed(plan, close: false);
+
+  /// Closing or reopening changes one plan's flags and nothing else, so only
+  /// the plans are read again — not every card and entry.
+  Future<bool> _setPlanClosed(EmiPlan plan, {required bool close, DateTime? on, String? reason}) async {
+    final EmiPlanRepository? plans = _plans;
+    final String? userId = _userId;
+    if (plans == null || userId == null) return false;
+    final bool ok = await guard(() async {
+      await plans.setClosed(userId: userId, id: plan.id, close: close, on: on, reason: reason);
+      _emiPlans = await plans.fetchPlans(userId: userId);
+    });
+    if (ok) {
+      _revision++;
+      safeNotify();
+    }
+    return ok;
+  }
+
+  /// Where [plan] stands: closed (completed or early), every instalment in
+  /// but still open, or running. A card plan counts the months billed on its
+  /// card; a bank-account plan the EMI expenses recorded and what is pending.
+  /// [billedMonths]: a card plan's months when the caller already has its
+  /// summary, so its instalments are not worked out again.
+  EmiStatus statusOf(EmiPlan plan, {int? billedMonths}) {
+    if (plan.isClosed) return emiStatus(plan);
+    final CreditCard? card = byId(plan.cardId);
+    final int monthsDone = card == null
+        ? paymentsFor(plan)
+        : billedMonths ??
+            installmentsOf(plan, _entries.where((CardEntry e) => e.cardId == card.id), card).length;
+    return emiStatus(plan, monthsDone: monthsDone, pendingLeft: pendingLeftFor(plan));
+  }
+
   Future<bool> deletePlan(String id) {
     final EmiPlanRepository? plans = _plans;
     if (plans == null) return Future<bool>.value(false);
@@ -435,6 +483,7 @@ class CreditCardProvider extends AsyncProvider {
     required DateTime date,
     required double left,
     double allowance = 0,
+    bool acceptDifference = false,
     String? note,
     ({String id, String? bankAccountId})? fromIncome,
   }) async {
@@ -457,6 +506,7 @@ class CreditCardProvider extends AsyncProvider {
         date: date,
         left: left,
         allowance: allowance,
+        acceptDifference: acceptDifference,
         note: note,
         fromIncome: fromIncome,
       );

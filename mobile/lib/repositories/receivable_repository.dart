@@ -22,7 +22,8 @@ class ReceivableRepository {
   static const String _table = 'receivables';
   String get _select => 'id, user_id, kind, person, ledger_entry_id, '
       'expense_id, due_date, note, created_at'
-      '${SchemaCapabilities.emi ? ', emi_plan_id' : ''}';
+      '${SchemaCapabilities.emi ? ', emi_plan_id' : ''}'
+      '${SchemaCapabilities.repaymentDifferences ? ', accepted_overpayment, waived_shortfall' : ''}';
 
   /// `in (…)` lists are sent in chunks so a long one never overflows the URL.
   static const int _chunk = 100;

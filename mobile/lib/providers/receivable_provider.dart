@@ -121,14 +121,18 @@ class ReceivableProvider extends AsyncProvider {
     required double amount,
     required DateTime date,
     required String currency,
+    bool acceptDifference = false,
   }) async {
     final LedgerRepository? ledger = _ledger;
     if (ledger == null || !SchemaCapabilities.treatments) {
       throw const AppException(
           'Repayments need the 005 migration. Run ui/supabase/005_transaction_treatments.sql, then try again.');
     }
+    // More than is owed is refused, unless the user accepted the difference
+    // (migration 024) — the database then settles the claim with it.
+    final bool accepted = acceptDifference && SchemaCapabilities.repaymentDifferences;
     final RepaymentProblem? problem = repaymentProblem(claim, amount);
-    if (problem != null) {
+    if (problem != null && !(accepted && problem == RepaymentProblem.tooMuch)) {
       throw AppException(repaymentProblemMessage(
           problem, Formatters.currency(amountLeft(claim), currencyCode: currency)));
     }
@@ -138,7 +142,7 @@ class ReceivableProvider extends AsyncProvider {
       amount: amount,
       date: date,
       description: 'Repayment from ${claim.receivable.person}',
-      treatment: repaymentTreatment(claim.receivable.id),
+      treatment: repaymentTreatment(claim.receivable.id, acceptDifference: accepted),
     );
     final String? userId = _userId;
     _stale = true;

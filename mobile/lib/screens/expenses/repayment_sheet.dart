@@ -11,6 +11,7 @@ import '../../providers/bank_account_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../providers/receivable_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../services/schema_capabilities.dart';
 import '../../widgets/common/app_buttons.dart';
 import '../../widgets/common/app_feedback.dart';
 import '../../widgets/common/app_fields.dart';
@@ -87,6 +88,10 @@ class _RepaymentSheetState extends State<RepaymentSheet> {
   bool _busy = false;
   String? _error;
 
+  /// A repayment a little short of what is owed, closing the claim: the rest
+  /// is waived (migration 024).
+  bool _waive = false;
+
   @override
   void initState() {
     super.initState();
@@ -111,7 +116,13 @@ class _RepaymentSheetState extends State<RepaymentSheet> {
     final BankAccountBalance? balance = _accountId == null
         ? null
         : context.read<BankAccountProvider>().balanceFor(_accountId!);
-    final RepaymentProblem? problem = repaymentProblem(claim, amount);
+    final RepaymentProblem? rawProblem = repaymentProblem(claim, amount);
+    final double owed = amountLeft(claim);
+    // More than is owed: offered as a difference to accept (024), not refused.
+    final bool canAccept = SchemaCapabilities.repaymentDifferences &&
+        rawProblem == RepaymentProblem.tooMuch &&
+        amount != null;
+    final RepaymentProblem? problem = canAccept ? null : rawProblem;
     final DateTime? paidOn = claim.source?.date;
     final String? error = problem != null
         ? repaymentProblemMessage(
@@ -126,6 +137,18 @@ class _RepaymentSheetState extends State<RepaymentSheet> {
       setState(() => _error = error);
       return;
     }
+    final bool waive = _waive && _canWaive(claim, amount);
+    bool accept = waive;
+    if (canAccept) {
+      accept = await confirmAcceptDifference(
+        context,
+        person: claim.receivable.person,
+        amount: amount,
+        owed: owed,
+        format: (double v) => Formatters.currency(v, currencyCode: currency),
+      );
+      if (!accept || !mounted) return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -137,6 +160,7 @@ class _RepaymentSheetState extends State<RepaymentSheet> {
             amount: amount!,
             date: _date,
             currency: currency,
+            acceptDifference: accept,
           );
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -147,6 +171,12 @@ class _RepaymentSheetState extends State<RepaymentSheet> {
         _error = ErrorMapper.map(error).message;
       });
     }
+  }
+
+  /// A short repayment close to what is owed may close the claim (024).
+  static bool _canWaive(ClaimSummary claim, double? amount) {
+    if (!SchemaCapabilities.repaymentDifferences || amount == null) return false;
+    return waivableShortfall(amount, amountLeft(claim)) != null;
   }
 
   @override
@@ -211,11 +241,25 @@ class _RepaymentSheetState extends State<RepaymentSheet> {
                 ? 'This settles it — ${Formatters.currency(-after, currencyCode: currency)} '
                     'over, within the rounding allowed on an EMI.'
                 : after < 0
-                ? 'That is more than the $money still owed.'
+                ? SchemaCapabilities.repaymentDifferences
+                    ? 'That is more than the $money still owed. Saving asks you to accept the difference.'
+                    : 'That is more than the $money still owed.'
                 : after == 0
                     ? 'This settles it.'
                     : '${Formatters.currency(after, currencyCode: currency)} will still be owed.',
             style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+        if (_canWaive(claim, typed)) ...<Widget>[
+          const SizedBox(height: AppSpacing.sm),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            value: _waive,
+            onChanged: _busy ? null : (bool v) => setState(() => _waive = v),
+            title: Text(
+              'Settle it — waive ${Formatters.currency(outstandingAfter(claim, typed!), currencyCode: currency)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ),
         ],
         const SizedBox(height: AppSpacing.lg),
@@ -258,4 +302,30 @@ class _RepaymentSheetState extends State<RepaymentSheet> {
       ],
     );
   }
+}
+
+/// Asks "Accept the difference?" for a repayment of [amount] by [person]
+/// against [owed] (migration 024): true when the user accepts it — the
+/// extra kept as part of the repayment, or the shortfall waived. Shared by
+/// every screen that records a repayment.
+Future<bool> confirmAcceptDifference(
+  BuildContext context, {
+  required String person,
+  required double amount,
+  required double owed,
+  required String Function(double) format,
+}) {
+  final ({String title, String message, String action}) text = acceptDifferenceText(
+    person: person.trim().isEmpty ? 'They' : person.trim(),
+    amount: amount,
+    owed: owed < 0 ? 0 : owed,
+    format: format,
+  );
+  return AppFeedback.confirm(
+    context,
+    title: text.title,
+    message: text.message,
+    confirmLabel: text.action,
+    destructive: false,
+  );
 }

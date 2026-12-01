@@ -28,6 +28,7 @@ import '../../widgets/common/state_views.dart';
 import '../../widgets/common/surface_card.dart';
 import '../../widgets/expense_fields.dart';
 import '../../widgets/tag_field.dart';
+import '../expenses/repayment_sheet.dart' show confirmAcceptDifference;
 import 'emi_reimbursement_fields.dart';
 
 /// Create or edit an income entry.
@@ -362,16 +363,35 @@ class _IncomeFormScreenState extends State<IncomeFormScreen> {
       keepPlanId: _planId,
     ));
     final double? amount = Validators.parseAmount(_amount.text);
-    final EmiReimbursementProblem? problem = emiReimbursementProblem(
+    final EmiReimbursementProblem? rawProblem = emiReimbursementProblem(
       option: option,
       person: _person.text,
       accountId: _emiAccountId,
       amount: amount,
     );
-    if (problem != null) {
+    // More than is owed is offered as a difference to accept (024), not refused.
+    bool accept = false;
+    EmiReimbursementProblem? problem = rawProblem;
+    if (rawProblem == EmiReimbursementProblem.tooMuch &&
+        SchemaCapabilities.repaymentDifferences &&
+        option != null &&
+        amount != null) {
+      accept = await confirmAcceptDifference(
+        context,
+        person: option.plan.person ?? _person.text,
+        amount: amount,
+        owed: option.left,
+        format: emiMoney(currency),
+      );
+      if (!mounted) return;
+      if (!accept) return;
+      problem = null;
+    }
+    final EmiReimbursementProblem? blocking = problem;
+    if (blocking != null) {
       setState(() {
-        _emiProblem = problem;
-        _error = emiReimbursementProblemMessage(problem, option, emiMoney(currency));
+        _emiProblem = blocking;
+        _error = emiReimbursementProblemMessage(blocking, option, emiMoney(currency));
       });
       return;
     }
@@ -385,6 +405,7 @@ class _IncomeFormScreenState extends State<IncomeFormScreen> {
       date: _date,
       left: option.left,
       allowance: option.allowance,
+      acceptDifference: accept,
       note: _description.text,
       fromIncome: existing == null
           ? null

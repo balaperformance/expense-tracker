@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../core/errors/app_exception.dart';
 import '../core/utils/date_utils.dart';
@@ -161,11 +162,29 @@ class ImportRow {
     final Object? raw = json['importError'];
     if (raw is! Map) return null;
     final String message = (raw['message'] as String?) ?? 'Could not be saved';
+    // More back than is owed: since 024 the user can accept the difference.
+    final String next = isOwedRefusal && SchemaCapabilities.repaymentDifferences
+        ? '. Open it to accept the difference'
+        : '';
     return ImportIssue(
-      reason: 'Could not be saved: ${message.replaceAll(RegExp(r'\.$'), '')}',
+      reason: 'Could not be saved: ${message.replaceAll(RegExp(r'\.$'), '')}$next',
       field: raw['field'] as String?,
     );
   }
+
+  /// The save was refused because the repayment is more than is owed.
+  bool get isOwedRefusal {
+    final Object? raw = json['importError'];
+    if (raw is! Map) return false;
+    // The database names this refusal (024); the wording is only the fallback.
+    if (raw['code'] == 'repayment_over') return true;
+    final String message = ((raw['message'] as String?) ?? '').toLowerCase();
+    return message.contains('still owed') || message.contains('paid back in full');
+  }
+
+  /// The user accepted that this repayment differs from what it pays back
+  /// (migration 024).
+  bool get acceptDifference => settles?['acceptDifference'] == true;
 
   /// Recorded as an expense or income that is someone else's money: kept,
   /// but never the user's income or spending.
@@ -313,11 +332,15 @@ class ImportIssue {
 
 /// A row the import did not save, or skipped: which, and why.
 class ImportRowResult {
-  const ImportRowResult({required this.itemId, required this.reason, this.field});
+  const ImportRowResult({required this.itemId, required this.reason, this.field, this.code});
 
   final String itemId;
   final String reason;
   final String? field;
+
+  /// The database's own name for the refusal, when it gave one
+  /// ('repayment_over': more back than is owed, migration 024).
+  final String? code;
 }
 
 /// Fields the database turned out to require for an imported expense or
@@ -896,8 +919,11 @@ class StatementImportProvider extends AsyncProvider {
             'person': c.receivable.person,
             'left': amountLeft(c),
             'date': AppDateUtils.toDateString(c.source!.date),
-            // How far past 'left' a repayment may go: an EMI's rounding allowance.
-            if (c.source!.emiPlanId != null) 'allowance': c.allowance,
+            // How far past 'left' a repayment may go: an EMI's rounding
+            // allowance plus any overpayment already accepted (024).
+            if (c.allowance > 0) 'allowance': c.allowance,
+            if (c.acceptedOverpayment > 0) 'acceptedOverpayment': c.acceptedOverpayment,
+            if (c.waivedShortfall > 0) 'waivedShortfall': c.waivedShortfall,
             // An EMI someone else pays back: a credit of exactly one
             // instalment is suggested even when the narration names nobody.
             if (c.source!.emiPlanId != null)
@@ -1165,6 +1191,7 @@ class StatementImportProvider extends AsyncProvider {
             itemId: op['itemId']! as String,
             reason: mapped.message.replaceAll(RegExp(r'\.$'), ''),
             field: ImportRequiredFields.fieldForColumn(column),
+            code: error is PostgrestException ? error.hint : null,
           ));
         }
         _importing = (i + 1, ops.length);
@@ -1444,7 +1471,7 @@ class StatementImportProvider extends AsyncProvider {
             ...item,
             'selected': failed.containsKey(item['id']) || notTried.contains(item['id']),
             if (failed[item['id']] case final ImportRowResult f)
-              'importError': <String, Object?>{'message': f.reason, 'field': f.field}
+              'importError': <String, Object?>{'message': f.reason, 'field': f.field, 'code': f.code}
             else if (notTried.contains(item['id']))
               'importError': <String, Object?>{'message': 'Not tried: saving kept failing', 'field': null},
           },

@@ -29,6 +29,8 @@ class EmiPlan {
     this.bankAccountId,
     this.pendingAmount,
     this.pendingSetAt,
+    this.closedOn,
+    this.closeReason,
     this.createdAt,
   });
 
@@ -67,6 +69,14 @@ class EmiPlan {
   /// When the pending amount was set (stamped by the database): EMI expenses
   /// recorded after it are deducted from it.
   final DateTime? pendingSetAt;
+
+  /// The day the plan was closed (migration 025); null while it runs, and on
+  /// a plan closed before 025.
+  final DateTime? closedOn;
+
+  /// Why it was closed (migration 025): 'completed', 'settled' or
+  /// 'cancelled'; null while it runs, and on a plan closed before 025.
+  final String? closeReason;
   final String? createdAt;
 
   /// "Laptop · Arun" for someone else's plan, else the title.
@@ -96,6 +106,12 @@ class EmiPlan {
       pendingSetAt: map['pending_set_at'] == null
           ? null
           : DateTime.tryParse(map['pending_set_at'] as String),
+      closedOn: (map['closed_on'] as String?)?.isNotEmpty == true
+          ? AppDateUtils.parseDate(map['closed_on']! as String)
+          : null,
+      closeReason: emiCloseReasons.contains(map['close_reason'])
+          ? map['close_reason'] as String
+          : null,
       createdAt: map['created_at'] as String?,
     );
   }
@@ -125,6 +141,8 @@ class EmiPlan {
       // Migration 020's columns: the repository drops them before it exists.
       'bank_account_id': bankAccountId,
       'pending_amount': pendingAmount != null && pendingAmount! >= 0 ? pendingAmount : null,
+      // When and why a plan was closed (025) are written only by closing and
+      // reopening it (EmiPlanRepository.setClosed), never by a save.
     };
   }
 
@@ -165,8 +183,69 @@ class EmiPlan {
         bankAccountId: bankAccountId,
         pendingAmount: pendingAmount,
         pendingSetAt: pendingSetAt,
+        closedOn: closedOn,
+        closeReason: closeReason,
         createdAt: createdAt,
       );
+}
+
+// ---------------------------------------------------------------------------
+// Closing a plan (migration 025)
+// ---------------------------------------------------------------------------
+
+/// Why a plan was closed, as stored in `emi_plans.close_reason`.
+const List<String> emiCloseReasons = <String>['completed', 'settled', 'cancelled'];
+
+/// The reason chips of the Close EMI sheet.
+const Map<String, String> emiCloseReasonLabels = <String, String>{
+  'completed': 'Completed — all instalments paid',
+  'settled': 'Settled early',
+  'cancelled': 'Cancelled',
+};
+
+/// Where a plan stands. [allPaid]: still open, but every instalment is in —
+/// it is ready to be closed.
+enum EmiStatus { active, allPaid, completed, closed }
+
+/// The plan's status. [monthsDone]: instalments billed on the card (a card
+/// plan) or EMI expenses recorded since the pending amount was set (a
+/// bank-account plan); [pendingLeft]: what is still to pay, null when no
+/// pending amount was given.
+EmiStatus emiStatus(
+  EmiPlan plan, {
+  int? monthsDone,
+  double? pendingLeft,
+}) {
+  if (plan.isClosed) {
+    return plan.closeReason == 'completed' ? EmiStatus.completed : EmiStatus.closed;
+  }
+  final int? tenure = plan.tenureMonths;
+  final int months = monthsDone ?? 0;
+  final bool tenureDone = tenure != null && tenure > 0 && months >= tenure;
+  final bool nothingPending =
+      plan.pendingAmount != null && pendingLeft != null && toCents(pendingLeft) == 0;
+  return tenureDone || nothingPending ? EmiStatus.allPaid : EmiStatus.active;
+}
+
+/// "Active", "All instalments paid", "Completed", "Closed · settled early",
+/// "Closed · cancelled", "Closed".
+String emiStatusLabel(EmiPlan plan, EmiStatus status) => switch (status) {
+      EmiStatus.active => 'Active',
+      EmiStatus.allPaid => 'All instalments paid',
+      EmiStatus.completed => 'Completed',
+      EmiStatus.closed => switch (plan.closeReason) {
+          'settled' => 'Closed · settled early',
+          'cancelled' => 'Closed · cancelled',
+          _ => 'Closed',
+        },
+    };
+
+/// "Completed · 1 Dec · Tuesday", "Closed · settled early · 1 Dec · Tuesday",
+/// or the status alone when the plan was closed before 025 (no date).
+String emiClosedLine(EmiPlan plan, String Function(DateTime) date) {
+  final String label = emiStatusLabel(plan, emiStatus(plan));
+  final DateTime? on = plan.closedOn;
+  return on == null ? label : '$label · ${date(on)}';
 }
 
 /// What was paid towards a plan since its pending amount was set: the
@@ -492,15 +571,23 @@ EmiPlanSummary summariseEmiPlan({
   final DateTime? start = plan.startDate;
   EmiRepayment? repayment;
   if (plan.person != null) {
-    final double expected = emiClaimPrincipal(plan.includeCharges, installments);
     final double received = claim?.received ?? 0;
-    final double allowance = emiRoundingPerInstallment * installments.length;
-    repayment = EmiRepayment(
-      expected: expected,
+    // What the claim owes: billed and owed back, less anything waived, with
+    // any accepted overpayment counted as settled (migration 024).
+    final ({double owed, double allowance, double outstanding, ClaimStatus status}) f =
+        claimFigures(
+      principal: emiClaimPrincipal(plan.includeCharges, installments),
       received: received,
-      outstanding: _fromCents(toCents(expected) - toCents(received)),
-      status: claimStatus(expected, received, allowance),
-      allowance: allowance,
+      rounding: emiRoundingPerInstallment * installments.length,
+      acceptedOverpayment: claim?.acceptedOverpayment ?? 0,
+      waivedShortfall: claim?.waivedShortfall ?? 0,
+    );
+    repayment = EmiRepayment(
+      expected: f.owed,
+      received: received,
+      outstanding: f.outstanding,
+      status: f.status,
+      allowance: f.allowance,
     );
   }
   return EmiPlanSummary(

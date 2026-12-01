@@ -56,6 +56,8 @@ class SchemaCapabilities {
   static bool _balanceAdjustments = false;
   static bool _cardAccounting = false;
   static bool _cardStatementAdjustments = false;
+  static bool _repaymentDifferences = false;
+  static bool _emiClose = false;
 
   static bool get resolved => _resolved;
 
@@ -158,6 +160,17 @@ class SchemaCapabilities {
   /// counts as that statement's balance. Builds on 004.
   static bool get cardStatementAdjustments => _cardStatementAdjustments;
 
+  /// `receivables.accepted_overpayment` / `waived_shortfall` and the
+  /// settlement treatment's `accept_difference` (migration 024): a repayment
+  /// that differs from what is owed can be saved once the user accepts the
+  /// difference. Builds on 005.
+  static bool get repaymentDifferences => _repaymentDifferences;
+
+  /// `emi_plans.closed_on` and `close_reason` (migration 025): closing an EMI
+  /// records when and why. Without them closing only sets `is_closed`.
+  /// Builds on 016.
+  static bool get emiClose => _emiClose;
+
   /// True only when everything Phase 2 needs to record a debit is present.
   ///
   /// The expense link is required: without it an expense cannot say which
@@ -188,6 +201,8 @@ class SchemaCapabilities {
       if (!_balanceAdjustments) 'balance adjustments (021)',
       if (!_cardAccounting) 'credit card accounting (022)',
       if (!_cardStatementAdjustments) 'card statement adjustments (023)',
+      if (!_repaymentDifferences) 'repayments that differ from what is owed (024)',
+      if (!_emiClose) 'closing EMI plans (025)',
     ];
     return missing.join(', ');
   }
@@ -270,6 +285,10 @@ class SchemaCapabilities {
                   'id, card_id, statement_date, target_balance, '
                       'calculated_balance, remarks'),
               _probe(client, 'credit_card_transactions', 'statement_adjustment_id'),
+              // 35: repayments that differ from what is owed (024).
+              _probe(client, 'receivables', 'accepted_overpayment, waived_shortfall'),
+              // 36: when and why an EMI plan was closed (025).
+              _probe(client, 'emi_plans', 'closed_on, close_reason'),
             ]));
 
     _merchant = results[0];
@@ -300,6 +319,8 @@ class SchemaCapabilities {
     _cardAccounting = _creditCards && _emi && _balanceAdjustments && results[32];
     // One migration adds the table and the card column.
     _cardStatementAdjustments = _creditCards && results[33] && results[34];
+    _repaymentDifferences = _treatments && results[35];
+    _emiClose = _emi && results[36];
     _resolved = true;
   }
 
@@ -376,6 +397,8 @@ class SchemaCapabilities {
     bool? balanceAdjustments,
     bool? cardAccounting,
     bool? cardStatementAdjustments,
+    bool? repaymentDifferences,
+    bool? emiClose,
   }) {
     _merchant = merchant ?? _merchant;
     _bankAccounts = bankAccounts ?? _bankAccounts;
@@ -398,6 +421,8 @@ class SchemaCapabilities {
     _balanceAdjustments = balanceAdjustments ?? _balanceAdjustments;
     _cardAccounting = cardAccounting ?? _cardAccounting;
     _cardStatementAdjustments = cardStatementAdjustments ?? _cardStatementAdjustments;
+    _repaymentDifferences = repaymentDifferences ?? _repaymentDifferences;
+    _emiClose = emiClose ?? _emiClose;
     _resolved = true;
   }
 
@@ -424,5 +449,7 @@ class SchemaCapabilities {
     _balanceAdjustments = false;
     _cardAccounting = false;
     _cardStatementAdjustments = false;
+    _repaymentDifferences = false;
+    _emiClose = false;
   }
 }

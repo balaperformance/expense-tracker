@@ -34,7 +34,10 @@ import 'card_form_sheet.dart';
 import 'card_import_screen.dart';
 import 'card_payment_sheet.dart';
 import 'card_transaction_sheet.dart';
+import 'emi_close_sheet.dart';
 import 'emi_plan_sheet.dart';
+import 'emi_status_parts.dart';
+import 'outstanding_adjustment_sheet.dart';
 import 'statement_adjustment_sheet.dart';
 
 /// One card: what is owed, the latest bill, and a statement by billing cycle
@@ -249,6 +252,17 @@ class _CardStatementScreenState extends State<CardStatementScreen> {
                         variant: AppButtonVariant.tonal,
                         onPressed: () => _openTransaction(card, entries, null),
                       ),
+                      if (provider.canAdjustStatements)
+                        AppButton(
+                          label: 'Adjust outstanding',
+                          icon: Icons.tune_rounded,
+                          variant: AppButtonVariant.tonal,
+                          onPressed: () async {
+                            final bool? changed =
+                                await showOutstandingAdjustmentSheet(context, card: card);
+                            await _refreshAround(changed);
+                          },
+                        ),
                       if (SchemaCapabilities.emi)
                         AppButton(
                           label: 'Import screenshots',
@@ -272,6 +286,7 @@ class _CardStatementScreenState extends State<CardStatementScreen> {
                     currency: currency,
                     onChanged: () => _reloadAfter(true),
                   ),
+                  CardAdjustmentsCard(card: card, onChanged: () => _refreshAround(true)),
                   if (SchemaCapabilities.emi) ...<Widget>[
                     const SizedBox(height: AppSpacing.md),
                     _EmiPlans(
@@ -417,6 +432,7 @@ class _CardStatementScreenState extends State<CardStatementScreen> {
             .map((StatementLine line) => switch (line) {
                   EntryLine(row: final CardStatementRow row) => _CardLine(
                       row: row,
+                      title: cardEntryDisplayTitle(row.entry, card),
                       currency: currency,
                       accountName: accounts.byId(row.entry.accountId)?.nickname,
                       badge: _planBadge(row.entry, cards),
@@ -518,6 +534,15 @@ class _CardStatementScreenState extends State<CardStatementScreen> {
     }
   }
 
+  /// After a card adjustment, which the card provider saved and re-read
+  /// itself: only what sits around it is refreshed, not the cards again.
+  Future<void> _refreshAround(bool? changed) async {
+    if (changed == true && mounted) {
+      context.read<BankAccountProvider>().invalidate();
+      await _load();
+    }
+  }
+
   Future<void> _reloadAfter(bool? changed) async {
     if (changed == true && mounted) {
       context.read<BankAccountProvider>().invalidate();
@@ -537,6 +562,22 @@ class _CardStatementScreenState extends State<CardStatementScreen> {
   /// changed on that statement's bill, never edited or deleted as a row.
   Future<void> _openStatementAdjustment(CreditCard card, CardEntry entry) async {
     final DateTime end = cardCycleContaining(card, entry.billingDate).end;
+    // An outstanding confirmed on a day that is not a statement date: its
+    // own record, with Remove.
+    if (!isStatementDay(card, entry.billingDate)) {
+      final CardStatementAdjustment? adjustment = context
+          .read<CreditCardProvider>()
+          .adjustmentsFor(card.id)
+          .where((CardStatementAdjustment a) => a.id == entry.statementAdjustmentId)
+          .firstOrNull;
+      if (adjustment == null) return;
+      final bool? changed = await showAppSheet<bool>(
+        context: context,
+        builder: (_) => CardAdjustmentSheet(card: card, adjustment: adjustment),
+      );
+      await _refreshAround(changed);
+      return;
+    }
     final bool? changed = await showStatementAdjustmentSheet(
       context,
       card: card,
@@ -1081,9 +1122,14 @@ class _CardLine extends StatelessWidget {
     required this.onTap,
     required this.onLongPress,
     this.badge,
+    this.title,
   });
 
   final CardStatementRow row;
+
+  /// The row's title when it differs from the entry's own ("Outstanding
+  /// adjustment").
+  final String? title;
   final String currency;
   final String? accountName;
   final VoidCallback? onTap;
@@ -1108,7 +1154,7 @@ class _CardLine extends StatelessWidget {
         : null;
     return TransactionRow(
       leading: leading,
-      title: entry.title,
+      title: title ?? entry.title,
       titleMaxLines: 2,
       amount: -entry.outstandingDelta,
       currency: currency,
@@ -1277,7 +1323,15 @@ class _EmiPlans extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     if (summaries.isEmpty && !card.isActive) return const SizedBox.shrink();
-    final int running = summaries.where((EmiPlanSummary s) => !s.plan.isClosed).length;
+    final List<EmiPlanSummary> open = summaries.where((EmiPlanSummary s) => !s.plan.isClosed).toList();
+    final List<EmiPlanSummary> closed = summaries.where((EmiPlanSummary s) => s.plan.isClosed).toList();
+    final int running = open.length;
+    Widget row(EmiPlanSummary summary) => _EmiPlanRow(
+          summary: summary,
+          status: context.read<CreditCardProvider>().statusOf(summary.plan, billedMonths: summary.billedMonths),
+          currency: currency,
+          onTap: () => onOpen(summary),
+        );
     return SurfaceCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -1320,11 +1374,16 @@ class _EmiPlans extends StatelessWidget {
                 style: theme.textTheme.bodySmall,
               ),
             )
-          else
-            for (int i = 0; i < summaries.length; i++) ...<Widget>[
+          else ...<Widget>[
+            for (int i = 0; i < open.length; i++) ...<Widget>[
               if (i > 0) const Divider(height: 1, indent: AppSpacing.rowDividerIndent),
-              _EmiPlanRow(summary: summaries[i], currency: currency, onTap: () => onOpen(summaries[i])),
+              row(open[i]),
             ],
+            if (closed.isNotEmpty) ...<Widget>[
+              if (open.isNotEmpty) const Divider(height: 1),
+              ClosedEmisGroup(children: <Widget>[for (final EmiPlanSummary s in closed) row(s)]),
+            ],
+          ],
         ],
       ),
     );
@@ -1332,9 +1391,10 @@ class _EmiPlans extends StatelessWidget {
 }
 
 class _EmiPlanRow extends StatelessWidget {
-  const _EmiPlanRow({required this.summary, required this.currency, required this.onTap});
+  const _EmiPlanRow({required this.summary, required this.status, required this.currency, required this.onTap});
 
   final EmiPlanSummary summary;
+  final EmiStatus status;
   final String currency;
   final VoidCallback onTap;
 
@@ -1343,7 +1403,7 @@ class _EmiPlanRow extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final EmiPlan plan = summary.plan;
     final int? tenure = plan.tenureMonths;
-    final double? ratio = tenure == null || tenure == 0
+    final double? ratio = tenure == null || tenure == 0 || plan.isClosed
         ? null
         : (summary.billedMonths / tenure).clamp(0, 1).toDouble();
     final String? repayment = emiRepaymentText(
@@ -1368,12 +1428,19 @@ class _EmiPlanRow extends StatelessWidget {
                   const SizedBox(height: AppSpacing.xxs),
                   Text(
                     '${emiProgressText(summary)}'
-                    '${summary.billedTotal > 0 ? ' · ${Formatters.currency(summary.billedTotal, currencyCode: currency, compact: true)} billed' : ''}'
-                    '${plan.isClosed ? ' · closed' : ''}',
+                    '${summary.billedTotal > 0 ? ' · ${Formatters.currency(summary.billedTotal, currencyCode: currency, compact: true)} billed' : ''}',
                     style: theme.textTheme.labelSmall,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  if (plan.isClosed) ...<Widget>[
+                    const SizedBox(height: AppSpacing.xxs),
+                    Text(emiClosedLine(plan, Formatters.dayDate),
+                        style: theme.textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ] else if (status == EmiStatus.allPaid) ...<Widget>[
+                    const SizedBox(height: AppSpacing.xs),
+                    EmiStatusBadge(plan: plan, status: status),
+                  ],
                   if (ratio != null) ...<Widget>[
                     const SizedBox(height: AppSpacing.xs),
                     ClipRRect(
@@ -1393,7 +1460,10 @@ class _EmiPlanRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
-            Icon(Icons.chevron_right_rounded, color: theme.colorScheme.onSurfaceVariant),
+            if (status == EmiStatus.allPaid)
+              CloseEmiQuickAction(plan: plan)
+            else
+              Icon(Icons.chevron_right_rounded, color: theme.colorScheme.onSurfaceVariant),
           ],
         ),
       ),
@@ -1428,6 +1498,17 @@ class _EmiPlanDetailSheet extends StatelessWidget {
       subtitle: plan.person != null ? 'Paid back by ${plan.person}' : 'Your own EMI',
       footer: Row(
         children: <Widget>[
+          AppButton(
+            label: plan.isClosed ? 'Reopen EMI' : 'Close EMI',
+            variant: AppButtonVariant.secondary,
+            onPressed: () async {
+              final Future<bool> action = plan.isClosed
+                  ? reopenEmi(context, plan)
+                  : showCloseEmiSheet(context, plan: plan).then((bool? v) => v == true);
+              final bool changed = await action;
+              if (changed && context.mounted) Navigator.of(context).pop();
+            },
+          ),
           const Spacer(),
           AppButton(
             label: 'Edit plan',
@@ -1438,6 +1519,16 @@ class _EmiPlanDetailSheet extends StatelessWidget {
         ],
       ),
       children: <Widget>[
+        Align(
+          alignment: Alignment.centerLeft,
+          child: plan.isClosed
+              ? AppBadge(label: emiClosedLine(plan, Formatters.dayDate))
+              : EmiStatusBadge(
+                  plan: plan,
+                  status: context.read<CreditCardProvider>().statusOf(plan, billedMonths: summary.billedMonths),
+                ),
+        ),
+        const SizedBox(height: AppSpacing.md),
         Wrap(
           spacing: AppSpacing.xl,
           runSpacing: AppSpacing.md,

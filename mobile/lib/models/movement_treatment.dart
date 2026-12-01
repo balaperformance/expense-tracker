@@ -416,7 +416,12 @@ List<SettleOption> claimOptions({
         .where((ClaimRepayment r) => r.entryId != excludeEntryId)
         .fold<int>(0, (int sum, ClaimRepayment r) => sum + toCents(r.amount));
     final double received = counted / 100;
-    final double left = (toCents(c.principal) - counted) / 100;
+    final double owed = claimFigures(
+      principal: c.principal,
+      received: received,
+      waivedShortfall: c.waivedShortfall,
+    ).owed;
+    final double left = (toCents(owed) - counted) / 100;
     final ClaimSource source = c.source!;
     return SettleOption(
       target: SettlementTarget.claim(c.receivable.id),
@@ -424,7 +429,7 @@ List<SettleOption> claimOptions({
           'left of ${Formatters.currency(c.principal, currencyCode: currency)} · '
           '${source.title} · ${Formatters.dayMonth(source.date)}',
       person: c.receivable.person,
-      principal: c.principal,
+      principal: owed,
       received: received,
       allowance: c.allowance,
     );

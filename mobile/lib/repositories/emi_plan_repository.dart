@@ -34,8 +34,12 @@ class EmiPlanRepository {
   static const String _bankColumns =
       ', bank_account_id, pending_amount, pending_set_at';
 
-  String get _columns =>
-      SchemaCapabilities.emiBank ? '$_select$_bankColumns' : _select;
+  /// Migration 025's columns: when and why a plan was closed.
+  static const String _closeColumns = ', closed_on, close_reason';
+
+  String get _columns => '$_select'
+      '${SchemaCapabilities.emiBank ? _bankColumns : ''}'
+      '${SchemaCapabilities.emiClose ? _closeColumns : ''}';
 
   /// The plan's columns for a save, without migration 020's before it exists.
   Map<String, dynamic> _writable(EmiPlan plan) {
@@ -46,6 +50,42 @@ class EmiPlanRepository {
         ..remove('pending_amount');
     }
     return map;
+  }
+
+  /// The columns closing ([close] true) or reopening a plan writes: always
+  /// `is_closed`; from migration 025 also when and why (cleared on reopen).
+  static Map<String, dynamic> closePatch({required bool close, DateTime? on, String? reason}) =>
+      <String, dynamic>{
+        'is_closed': close,
+        if (SchemaCapabilities.emiClose) ...<String, dynamic>{
+          'closed_on': close && on != null ? AppDateUtils.toDateString(on) : null,
+          'close_reason': close && emiCloseReasons.contains(reason) ? reason : null,
+        },
+      };
+
+  /// Closes plan [id] on [on] for [reason] ('completed', 'settled',
+  /// 'cancelled'), or reopens it ([close] false). Only the closing columns
+  /// change: every instalment, payment, claim and repayment stays as it is.
+  /// Before migration 025 only `is_closed` is written.
+  Future<void> setClosed({
+    required String userId,
+    required String id,
+    required bool close,
+    DateTime? on,
+    String? reason,
+  }) async {
+    try {
+      await _client
+          .from(_table)
+          .update(<String, dynamic>{
+            ...closePatch(close: close, on: on, reason: reason),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', id)
+          .eq('user_id', userId);
+    } catch (error) {
+      throw ErrorMapper.map(error);
+    }
   }
 
   /// Every plan — on one card, or on all cards when [cardId] is null. Empty
@@ -240,10 +280,13 @@ class EmiPlanRepository {
     required DateTime date,
     required double left,
     double allowance = 0,
+    bool acceptDifference = false,
     String? note,
     ({String id, String? bankAccountId})? fromIncome,
   }) async {
     await SchemaCapabilities.resolve(_client);
+    // The user accepted that it is more (or less) than is owed (024).
+    final bool accepted = acceptDifference && SchemaCapabilities.repaymentDifferences;
     if (!SchemaCapabilities.emi) {
       throw const AppException(
         'EMI reimbursements need the 016 migration. Run '
@@ -251,7 +294,8 @@ class EmiPlanRepository {
       );
     }
     // Rounding up to whole rupees is accepted, up to the EMI's allowance.
-    if ((amount * 100).round() > (left * 100).round() + (allowance * 100).round()) {
+    if (!accepted &&
+        (amount * 100).round() > (left * 100).round() + (allowance * 100).round()) {
       throw const AppException(
         'That is more than is still owed on this EMI. The reimbursement may '
         'already be recorded.',
@@ -278,6 +322,7 @@ class EmiPlanRepository {
       'description': description,
       'type': 'settlement',
       'receivable_id': receivableId,
+      if (accepted) 'accept_difference': true,
     };
 
     if (fromIncome != null && fromIncome.bankAccountId == accountId) {
