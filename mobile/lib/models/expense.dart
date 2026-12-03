@@ -25,6 +25,7 @@ class Expense {
     this.emiComponent,
     this.statementDate,
     this.isPersonal = true,
+    this.expenseGroupId,
     this.createdAt,
     this.updatedAt,
     this.category,
@@ -68,6 +69,10 @@ class Expense {
   /// False: spent on someone else's behalf, with their money (migration
   /// 019). Listed, but never counted as the user's spending. True before 019.
   final bool isPersonal;
+
+  /// The expense group — a trip, an event — it belongs to (migration 026);
+  /// null: none. See `models/expense_group.dart`.
+  final String? expenseGroupId;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -118,6 +123,7 @@ class Expense {
       // Only an explicit false is non-personal: rows read before migration
       // 019 have no such column.
       isPersonal: map['is_personal'] != false,
+      expenseGroupId: map['expense_group_id'] as String?,
       createdAt: map['created_at'] == null
           ? null
           : DateTime.parse(map['created_at'] as String),
@@ -146,6 +152,7 @@ class Expense {
     bool includeCardLink = false,
     bool includeEmi = false,
     bool includePersonal = false,
+    bool includeGroup = false,
   }) {
     final Map<String, dynamic> map = <String, dynamic>{
       'user_id': userId,
@@ -160,6 +167,7 @@ class Expense {
     _writeFunding(map, includeBankLink, includeCardLink);
     if (includeEmi) _writeEmi(map);
     if (includePersonal) map['is_personal'] = isPersonal;
+    if (includeGroup) map['expense_group_id'] = expenseGroupId;
     return map;
   }
 
@@ -169,6 +177,7 @@ class Expense {
     bool includeCardLink = false,
     bool includePersonal = false,
     bool includeEmiPlan = false,
+    bool includeGroup = false,
   }) {
     final Map<String, dynamic> map = <String, dynamic>{
       'amount': amount,
@@ -186,6 +195,8 @@ class Expense {
       // A part of a plan means nothing without the plan.
       if (emiPlanId == null) map['emi_component'] = null;
     }
+    // Null takes the expense out of its group; only the expense form writes it.
+    if (includeGroup) map['expense_group_id'] = expenseGroupId;
     return map;
   }
 
@@ -236,6 +247,7 @@ class Expense {
       emiComponent: emiComponent,
       statementDate: statementDate,
       isPersonal: isPersonal ?? this.isPersonal,
+      expenseGroupId: expenseGroupId,
       createdAt: createdAt,
       updatedAt: updatedAt,
       category: category,

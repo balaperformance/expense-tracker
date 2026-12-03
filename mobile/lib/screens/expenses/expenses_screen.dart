@@ -30,6 +30,7 @@ import '../accounts/account_statement_screen.dart';
 import '../cards/card_statement_screen.dart';
 import '../export/export_screen.dart';
 import '../shell/home_shell.dart';
+import '../groups/expense_groups_screen.dart';
 import 'expense_filter_sheet.dart';
 import 'expense_form_screen.dart';
 import 'paid_for_view.dart';
@@ -131,6 +132,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         title: const Text('Expenses'),
         actions: <Widget>[
           if (!paidForView) ...<Widget>[
+            if (SchemaCapabilities.expenseGroups)
+              IconButton(
+                tooltip: 'Expense groups',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const ExpenseGroupsScreen()),
+                ),
+                icon: const Icon(Icons.folder_outlined),
+              ),
             IconButton(
               tooltip: 'Export',
               onPressed: () => _openExport(provider),

@@ -16,6 +16,7 @@ import 'providers/card_import_provider.dart';
 import 'providers/category_provider.dart';
 import 'providers/credit_card_provider.dart';
 import 'providers/dashboard_provider.dart';
+import 'providers/expense_group_provider.dart';
 import 'providers/expense_provider.dart';
 import 'providers/export_provider.dart';
 import 'providers/income_provider.dart';
@@ -38,6 +39,7 @@ import 'repositories/budget_repository.dart';
 import 'repositories/category_repository.dart';
 import 'repositories/credit_card_repository.dart';
 import 'repositories/emi_plan_repository.dart';
+import 'repositories/expense_group_repository.dart';
 import 'repositories/expense_repository.dart';
 import 'repositories/export_repository.dart';
 import 'repositories/income_repository.dart';
@@ -137,6 +139,11 @@ class ExpenseTrackerApp extends StatelessWidget {
         ChangeNotifierProvider<TagProvider>(
           create: (_) => TagProvider(TagRepository(client)),
         ),
+        ChangeNotifierProvider<ExpenseGroupProvider>(
+          create: (_) => ExpenseGroupProvider(
+            ExpenseGroupRepository(client, expenses: expenseRepository),
+          ),
+        ),
         ChangeNotifierProvider<BalanceAdjustmentProvider>(
           create: (_) => BalanceAdjustmentProvider(BalanceAdjustmentRepository(client)),
         ),
@@ -166,6 +173,7 @@ class ExpenseTrackerApp extends StatelessWidget {
           create: (_) => DashboardProvider(
             expenses: expenseRepository,
             income: incomeRepository,
+            tags: TagRepository(client),
           ),
         ),
         ChangeNotifierProvider<BankAccountProvider>(

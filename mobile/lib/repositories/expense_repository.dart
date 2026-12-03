@@ -38,7 +38,9 @@ class ExpenseRepository {
         ? ', emi_plan_id, emi_component, statement_date'
         : '';
     final String personal = SchemaCapabilities.personal ? ', is_personal' : '';
-    return '$merchant$bank$card$emi$personal';
+    final String group =
+        SchemaCapabilities.expenseGroups ? ', expense_group_id' : '';
+    return '$merchant$bank$card$emi$personal$group';
   }
 
   String get _select => 'id, user_id, amount, category_id, payment_method_id, '
@@ -119,6 +121,30 @@ class ExpenseRepository {
         max: AppConstants.monthlyAggregateLimit,
       );
 
+      return rows.map(Expense.fromMap).toList();
+    } catch (error) {
+      throw ErrorMapper.map(error);
+    }
+  }
+
+  /// Every expense in one expense group (migration 026), newest first. Empty
+  /// before the migration.
+  Future<List<Expense>> fetchForGroup({
+    required String userId,
+    required String groupId,
+  }) async {
+    try {
+      await _resolveCapabilities();
+      if (!SchemaCapabilities.expenseGroups) return const <Expense>[];
+      final List<Map<String, dynamic>> rows = await fetchAllPages(
+        postgrestPages(() => _client
+            .from(_table)
+            .select(_select)
+            .eq('user_id', userId)
+            .eq('expense_group_id', groupId)
+            .order('expense_date', ascending: false)
+            .order('id')),
+      );
       return rows.map(Expense.fromMap).toList();
     } catch (error) {
       throw ErrorMapper.map(error);
@@ -415,6 +441,7 @@ class ExpenseRepository {
             includeCardLink: SchemaCapabilities.creditCards,
             includeEmi: SchemaCapabilities.emi,
             includePersonal: SchemaCapabilities.personal,
+            includeGroup: SchemaCapabilities.expenseGroups,
           ))
           .select(_select)
           .single();
@@ -440,8 +467,13 @@ class ExpenseRepository {
   }
 
   /// [writeEmiPlan]: also write which EMI plan the expense belongs to (the
-  /// expense form); otherwise the link is left as it is.
-  Future<Expense> update(Expense expense, {bool writeEmiPlan = false}) async {
+  /// expense form); otherwise the link is left as it is. [writeGroup]: also
+  /// write its expense group (the expense form; migration 026).
+  Future<Expense> update(
+    Expense expense, {
+    bool writeEmiPlan = false,
+    bool writeGroup = false,
+  }) async {
     try {
       await _resolveCapabilities();
       final Map<String, dynamic> patch = expense.toUpdateMap(
@@ -450,6 +482,7 @@ class ExpenseRepository {
         includeCardLink: SchemaCapabilities.creditCards,
         includePersonal: SchemaCapabilities.personal,
         includeEmiPlan: writeEmiPlan && SchemaCapabilities.emi,
+        includeGroup: writeGroup && SchemaCapabilities.expenseGroups,
       )..['updated_at'] = DateTime.now().toUtc().toIso8601String();
 
       final Map<String, dynamic> row = await _client

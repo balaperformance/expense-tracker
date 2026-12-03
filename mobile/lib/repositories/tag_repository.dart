@@ -67,6 +67,46 @@ class TagRepository {
     }
   }
 
+  /// Expense ids per request: each is a 36-character uuid in the URL.
+  static const int _linkBatch = 100;
+
+  /// The tags of just these expenses, as expense id → tag ids — for a
+  /// month's spending by tag on Home — read in batches. Empty before
+  /// migration 006.
+  Future<Map<String, List<String>>> fetchExpenseTagLinksFor({
+    required String userId,
+    required List<String> expenseIds,
+  }) async {
+    await SchemaCapabilities.resolve(_client);
+    final Map<String, List<String>> links = <String, List<String>>{};
+    if (!SchemaCapabilities.tags || expenseIds.isEmpty) return links;
+    try {
+      final List<List<String>> batches = <List<String>>[
+        for (int i = 0; i < expenseIds.length; i += _linkBatch)
+          expenseIds.sublist(
+            i,
+            i + _linkBatch < expenseIds.length ? i + _linkBatch : expenseIds.length,
+          ),
+      ];
+      final List<List<Map<String, dynamic>>> results = await Future.wait(
+        batches.map((List<String> ids) => _client
+            .from('expense_tags')
+            .select('expense_id, tag_id')
+            .eq('user_id', userId)
+            .inFilter('expense_id', ids)),
+      );
+      for (final List<Map<String, dynamic>> rows in results) {
+        for (final Map<String, dynamic> row in rows) {
+          (links[row['expense_id'] as String] ??= <String>[])
+              .add(row['tag_id'] as String);
+        }
+      }
+      return links;
+    } catch (error) {
+      throw ErrorMapper.map(error);
+    }
+  }
+
   /// The ids of the tags on one expense or income row, in the order they
   /// were added; empty before migration 006.
   Future<List<String>> fetchTagIdsFor({

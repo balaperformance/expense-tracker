@@ -7,9 +7,7 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/analytics.dart';
-import '../../models/bank_account.dart';
 import '../../models/budget.dart';
-import '../../models/card_statement.dart';
 import '../../providers/ai_chat_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/bank_account_provider.dart';
@@ -23,9 +21,8 @@ import '../../providers/income_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../services/schema_capabilities.dart';
 import '../../widgets/budget_progress_tile.dart';
-import '../../widgets/card_widgets.dart';
-import '../../widgets/category_avatar.dart';
 import '../../widgets/charts/category_breakdown.dart';
+import '../../widgets/charts/tag_spending_list.dart';
 import '../../widgets/charts/monthly_trend_chart.dart';
 import '../../widgets/common/card_carousel.dart';
 import '../../widgets/common/notification_bell.dart';
@@ -36,10 +33,8 @@ import '../../widgets/stat_tiles.dart';
 import '../../widgets/transaction_tile.dart';
 import '../accounts/accounts_screen.dart';
 import '../assistant/ai_chat_screen.dart';
-import '../cards/card_statement_screen.dart';
 import '../cards/credit_cards_screen.dart';
 import '../expenses/expense_form_screen.dart';
-import '../income/income_form_screen.dart';
 import '../reports/category_spending_screen.dart';
 import '../settings/budgets_screen.dart';
 
@@ -69,6 +64,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // providers and re-aggregates only when they actually change.
   int _seenExpenseRevision = 0;
   int _seenIncomeRevision = 0;
+
+  /// Tags shown under Spending by tag until "See all tags".
+  static const int _topTags = 5;
 
   @override
   void initState() {
@@ -247,10 +245,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onTap: _addExpense,
             ),
             QuickAction(
-              label: 'Income',
-              icon: Icons.add_circle_outline_rounded,
-              tone: ToneColors.income(context),
-              onTap: _addIncome,
+              label: 'Credit cards',
+              icon: Icons.credit_card_outlined,
+              tone: Theme.of(context).colorScheme.primary,
+              onTap: _openCards,
             ),
             QuickAction(
               label: 'Accounts',
@@ -288,8 +286,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _budgetSection(currency),
         ] else ...<Widget>[
           _budgetSection(currency),
-          _accountsSection(accounts, currency),
-          _cardsSection(context.watch<CreditCardProvider>(), currency),
+          _tagSection(data, currency),
           _recentSection(data, currency),
         ],
       ],
@@ -333,101 +330,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  /// Bank balances as a compact swipeable carousel.
-  ///
-  /// Stacking all accounts was fine with two, but three or more made the
-  /// section taller than the chart above it. A carousel keeps the height
-  /// fixed at one card regardless of account count; the dots signal more.
-  Widget _accountsSection(BankAccountProvider accounts, String currency) {
-    if (!accounts.available || !accounts.hasAccounts) {
-      return const SizedBox.shrink();
-    }
-
-    final bool masked = context.watch<SettingsProvider>().balancesHidden;
-
+  /// The month's spending by tag, right after the budget: each tag's total,
+  /// how many expenses carry it and its share — the month's own spending
+  /// only. Hidden before migration 006 (no tags).
+  Widget _tagSection(DashboardData data, String currency) {
+    if (!SchemaCapabilities.tags) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         const SizedBox(height: AppSpacing.section),
         SectionHeader(
-          title: 'Accounts',
-          actionLabel: 'View',
-          onAction: _openAccounts,
+          title: 'Spending by tag',
+          caption: Formatters.monthYear(data.month),
         ),
-        _SwipeCarousel(
-          slides: <_Slide>[
-            for (final BankAccountBalance balance in accounts.balances)
-              _Slide(
-                key: balance.account.id,
-                label: '${balance.account.nickname} account',
-                onTap: _openAccounts,
-                row: AppListRow(
-                  leading: AccountAvatar(account: balance.account),
-                  title: balance.account.nickname,
-                  subtitle: balance.account.bankLine,
-                  trailing: MoneyText(
-                    balance.currentBalance,
-                    currency: currency,
-                    obscured: masked,
-                    tone: balance.isOverdrawn
-                        ? AmountTone.negative
-                        : AmountTone.neutral,
-                    // The balance leads the card, in the figure face.
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  onTap: _openAccounts,
+        SurfaceCard(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: data.tagSpending.isEmpty
+              ? const EmptyState(
+                  compact: true,
+                  icon: Icons.tag_rounded,
+                  title: 'Nothing tagged this month',
+                  message: 'Tag your expenses and their spending shows here, '
+                      'tag by tag.',
+                )
+              // Keyed by month: another month opens on its top tags again.
+              : TagSpendingList(
+                  key: ValueKey<DateTime>(data.month),
+                  tags: data.tagSpending,
+                  currency: currency,
+                  limit: _topTags,
                 ),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  /// Cards in use, and closed ones still being paid off — what is owed and
-  /// whether a bill is due — one per slide, like the accounts.
-  Widget _cardsSection(CreditCardProvider cards, String currency) {
-    if (!cards.available || !cards.hasCards) return const SizedBox.shrink();
-    final List<CardOverview> shown = cards.overviews
-        .where((CardOverview o) => o.card.isActive || o.summary.outstanding > 0)
-        .toList();
-    if (shown.isEmpty) return const SizedBox.shrink();
-    final bool masked = context.watch<SettingsProvider>().balancesHidden;
-    final ThemeData theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        const SizedBox(height: AppSpacing.section),
-        SectionHeader(
-          title: 'Credit cards',
-          actionLabel: 'View',
-          onAction: _openCards,
-        ),
-        _SwipeCarousel(
-          slides: <_Slide>[
-            for (final CardOverview o in shown)
-              _Slide(
-                key: o.card.id,
-                label: '${o.card.cardName} credit card',
-                onTap: () => _openCard(o.card.id),
-                row: AppListRow(
-                  leading: const CardAvatar(),
-                  title: o.card.cardName,
-                  subtitle: dueSummaryText(
-                    o.summary,
-                    (double v) => Formatters.currency(v, currencyCode: currency),
-                    Formatters.dayMonth,
-                  ),
-                  trailing: MoneyText(
-                    o.summary.outstanding,
-                    currency: currency,
-                    obscured: masked,
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                  onTap: () => _openCard(o.card.id),
-                ),
-              ),
-          ],
         ),
       ],
     );
@@ -489,13 +421,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) _invalidateAndReload();
   }
 
-  Future<void> _openCard(String cardId) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => CardStatementScreen(cardId: cardId)),
-    );
-    if (mounted) _invalidateAndReload();
-  }
-
   Future<void> _openAccounts() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const AccountsScreen()),
@@ -531,13 +456,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _addExpense() async {
     final bool? saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(builder: (_) => const ExpenseFormScreen()),
-    );
-    if (saved == true) _invalidateAndReload();
-  }
-
-  Future<void> _addIncome() async {
-    final bool? saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(builder: (_) => const IncomeFormScreen()),
     );
     if (saved == true) _invalidateAndReload();
   }

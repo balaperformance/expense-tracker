@@ -1,6 +1,7 @@
 import 'expense.dart';
 import 'expense_category.dart';
 import 'income.dart';
+import 'tag_spending.dart';
 
 /// Aggregates computed from raw rows. These are plain value types with no
 /// Supabase dependency, so a future AI service can consume them directly.
@@ -53,6 +54,7 @@ class DashboardData {
     required this.recentExpenses,
     required this.categoryBreakdown,
     required this.trend,
+    this.tagSpending = const <TagSpend>[],
   });
 
   final DateTime month;
@@ -61,6 +63,9 @@ class DashboardData {
   final List<Expense> recentExpenses;
   final List<CategorySpend> categoryBreakdown;
   final List<MonthlyPoint> trend;
+
+  /// The month's spending by tag, highest first; tags in use only.
+  final List<TagSpend> tagSpending;
 
   double get balance => totalIncome - totalExpense;
 

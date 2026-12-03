@@ -12,6 +12,7 @@ import '../../providers/category_provider.dart';
 import '../../providers/credit_card_provider.dart';
 import '../../providers/statement_import_provider.dart';
 import '../../providers/dashboard_provider.dart';
+import '../../providers/expense_group_provider.dart';
 import '../../providers/expense_provider.dart';
 import '../../providers/income_provider.dart';
 import '../../providers/tag_provider.dart';
@@ -203,6 +204,7 @@ class _AuthGateState extends State<AuthGate> {
     context.read<ExpenseProvider>().reset();
     context.read<IncomeProvider>().reset();
     context.read<TagProvider>().reset();
+    context.read<ExpenseGroupProvider>().reset();
     context.read<BalanceAdjustmentProvider>().reset();
     context.read<BudgetProvider>().reset();
     context.read<DashboardProvider>().reset();

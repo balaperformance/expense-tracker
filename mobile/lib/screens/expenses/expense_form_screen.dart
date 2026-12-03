@@ -10,9 +10,8 @@ import '../../core/utils/validators.dart';
 import '../../models/bank_account.dart';
 import '../../models/emi_plan.dart';
 import '../../models/expense.dart';
-import '../../models/expense_category.dart';
+import '../../models/expense_group.dart';
 import '../../models/expense_prefill.dart';
-import '../../models/frequent_expense.dart';
 import '../../models/payment_method.dart';
 import '../../models/receivable.dart';
 import '../../models/tag.dart';
@@ -20,6 +19,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/bank_account_provider.dart';
 import '../../providers/category_provider.dart';
 import '../../providers/credit_card_provider.dart';
+import '../../providers/expense_group_provider.dart';
 import '../../providers/expense_provider.dart';
 import '../../providers/payment_method_provider.dart';
 import '../../providers/receivable_provider.dart';
@@ -30,16 +30,17 @@ import '../../widgets/account_choice_chips.dart';
 import '../../widgets/common/app_feedback.dart';
 import '../../widgets/common/app_fields.dart';
 import '../../widgets/common/app_buttons.dart';
+import '../../widgets/common/collapsible_section.dart';
 import '../../widgets/common/money_text.dart';
 import '../../widgets/common/state_views.dart';
 import '../../widgets/common/surface_card.dart';
 import '../../widgets/expense_fields.dart';
+import '../../widgets/group_field.dart';
 import '../../widgets/paid_for_field.dart';
 import '../../widgets/tag_field.dart';
 import '../cards/card_payment_sheet.dart';
 import 'paid_for_view.dart';
 import 'paste_sms_screen.dart';
-import 'quick_add_chips.dart';
 import 'receipt_scan_flow.dart';
 import 'repayment_sheet.dart';
 
@@ -60,9 +61,14 @@ class ExpenseFormScreen extends StatefulWidget {
     this.prefill,
     this.initialCardId,
     this.initialPaidFor = false,
+    this.initialGroupId,
   });
 
   final Expense? expense;
+
+  /// Opens a new expense already in this expense group ("Add expense" on a
+  /// group's screen; migration 026).
+  final String? initialGroupId;
 
   /// Opens a new expense with "Paid for someone" already on — Add from the
   /// paid-for view, as on the web.
@@ -138,12 +144,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   /// values came from instead of the user wondering why fields are populated.
   bool _fromScan = false;
 
-  /// What Quick add suggests from; null until read (or when it could not be).
-  QuickAddHistory? _quickAddHistory;
-
-  /// The Quick add chip last applied, for the selected chip and the notice.
-  FrequentExpense? _quickAdded;
-
   /// Paid on someone else's behalf (migration 005): owed back, so not the
   /// user's own spending.
   late bool _paidFor = widget.expense == null && widget.initialPaidFor;
@@ -152,6 +152,12 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   /// Bought with the user's own money, or someone else's (migration 019):
   /// mine by default, an edit's own value otherwise.
   late bool _isPersonal = widget.expense?.isPersonal ?? true;
+
+  /// The expense group (migration 026): an edit starts on its own group, a
+  /// new expense on the group it was opened from. Null: none.
+  late String? _groupId = widget.expense != null
+      ? widget.expense!.expenseGroupId
+      : widget.initialGroupId;
 
   /// The purchase's claim when it is already marked, for its progress.
   ClaimSummary? _claim;
@@ -174,13 +180,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   /// An edit's tags have been read. Until then they are neither shown nor
   /// changed, so a failed read can never clear them.
   bool _tagsRead = false;
-
-  /// Quick add is offered only on a blank new expense: a scan, a card's "Add
-  /// purchase" or an edit already says what this is.
-  bool get _offersQuickAdd =>
-      !widget.isEditing &&
-      widget.prefill == null &&
-      widget.initialCardId == null;
 
   @override
   void initState() {
@@ -224,9 +223,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     _tagsOffered = expenses.tagsAvailable;
     _claimRead = existing == null ? _ClaimRead.known : _ClaimRead.reading;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadCards());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadQuickAdd());
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadClaim());
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadTags());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadGroups());
     // A new expense opened as Groceries (a scan, an SMS) starts with its tags.
     if (existing == null && _categoryId != null) {
       final String? initial = _categoryId;
@@ -237,6 +236,28 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
 
   /// "Paid for someone else" can be saved (migration 005).
   late final bool _paidForOffered;
+
+  /// The user's expense groups, for the picker (migration 026).
+  Future<void> _loadGroups() async {
+    if (!mounted || !SchemaCapabilities.expenseGroups) return;
+    final String? userId = context.read<AuthProvider>().userId;
+    if (userId == null) return;
+    await context.read<ExpenseGroupProvider>().load(userId: userId);
+  }
+
+  /// The groups to offer; read only once migration 026 is there.
+  List<ExpenseGroup> _watchGroups() => SchemaCapabilities.expenseGroups
+      ? context.watch<ExpenseGroupProvider>().groups
+      : const <ExpenseGroup>[];
+
+  /// Makes a group right from the form ("Ooty Trip").
+  Future<({ExpenseGroup? group, String? error})> _createGroup(String name) async {
+    final String? userId = context.read<AuthProvider>().userId;
+    if (userId == null) return (group: null, error: 'You are signed out.');
+    final ExpenseGroupProvider groups = context.read<ExpenseGroupProvider>();
+    final ExpenseGroup? group = await groups.save(userId: userId, name: name);
+    return (group: group, error: groups.errorMessage);
+  }
 
   /// Tags can be read and saved (migration 006).
   late final bool _tagsOffered;
@@ -370,77 +391,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     await context.read<CreditCardProvider>().load(userId: userId);
   }
 
-  /// The purchases Quick add suggests from. Cheap when already read.
-  Future<void> _loadQuickAdd() async {
-    if (!mounted || !_offersQuickAdd) return;
-    final String? userId = context.read<AuthProvider>().userId;
-    if (userId == null) return;
-    final QuickAddHistory? history =
-        await context.read<ExpenseProvider>().quickAddHistory(userId: userId);
-    if (!mounted || history == null) return;
-    setState(() => _quickAddHistory = history);
-  }
-
-  /// The user's frequent expenses, rebuilt from the loaded lists so none
-  /// ever points at a deleted category or a closed account or card.
-  List<FrequentExpense> _quickAddSuggestions({
-    required List<ExpenseCategory> categories,
-    required List<PaymentMethod> methods,
-    required List<BankAccount> accounts,
-    required List<CardOverview> cards,
-  }) {
-    final QuickAddHistory? history = _quickAddHistory;
-    if (history == null || !_offersQuickAdd) return const <FrequentExpense>[];
-    return frequentExpenses(
-      history.expenses,
-      FrequentExpenseContext(
-        today: AppDateUtils.today(),
-        excludeIds: history.paidForIds,
-        categoryIds: categories.map((ExpenseCategory c) => c.id).toSet(),
-        paymentMethodIds: methods.map((PaymentMethod m) => m.id).toSet(),
-        accountIds: accounts
-            .where((BankAccount a) => a.isActive)
-            .map((BankAccount a) => a.id)
-            .toSet(),
-        cardIds: cards.map((CardOverview o) => o.card.id).toSet(),
-      ),
-    );
-  }
-
-  /// Starts the form from the habit's latest purchase. Every field the chip
-  /// covers is replaced, so switching chips never mixes two habits; nothing
-  /// is saved until the user saves.
-  void _applyQuickAdd(FrequentExpense suggestion) {
-    final double? amount = suggestion.amount;
-    final FrequentSource? source = suggestion.source;
-    setState(() {
-      // A varying amount is left blank for the user to type.
-      _amount.text = amount == null ? '' : Formatters.amountInput(amount);
-      _setCategory(suggestion.categoryId);
-      _merchant.text = suggestion.merchant ?? '';
-      _description.text = suggestion.description ?? '';
-      _paymentMethodId = suggestion.paymentMethodId;
-      _methodChosen = true;
-      // An account or card closed since falls back to cash, as on a blank
-      // form.
-      _byCard = source?.kind == FrequentSourceKind.card;
-      if (_byCard) {
-        _creditCardId = source?.id;
-      } else {
-        // Cash comes out of the cash balance when there is one.
-        _bankAccountId = source?.kind == FrequentSourceKind.account
-            ? source?.id
-            : BankAccount.cashOf(context.read<BankAccountProvider>().accounts)
-                ?.id;
-        _accountChosen = true;
-      }
-      _quickAdded = suggestion;
-      _fromScan = false;
-      _submitted = false;
-      _error = null;
-    });
-  }
-
   /// Runs the scan flow and folds the result into the form.
   ///
   /// The values land in the live controllers rather than rebuilding the
@@ -465,7 +415,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         _methodChosen = true;
       }
       _fromScan = true;
-      _quickAdded = null;
       _submitted = false;
       _error = null;
     });
@@ -517,13 +466,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       if (o.card.id == _creditCardId) selectedCard = o;
     }
     final bool cardMissing = _submitted && payByCard && selectedCard == null;
-    final List<FrequentExpense> quickAdd = _quickAddSuggestions(
-      categories: categories.categories,
-      methods: payments.methods,
-      accounts: accounts.accounts,
-      cards: cardOptions,
-    );
-    final FrequentExpense? quickAdded = _quickAdded;
     final ClaimSummary? claim = _claim;
     final bool showTags = _showTags;
 
@@ -560,25 +502,20 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             // ---------------------------------------------------------
             // Scan a receipt — above the amount, because it fills it in
             // ---------------------------------------------------------
+            // Folded by default: most expenses are typed in.
             if (!widget.isEditing) ...<Widget>[
-              ScanReceiptCard(onTap: _scanReceipt, busy: _saving),
-              const SizedBox(height: AppSpacing.sm),
-              PasteSmsCard(onTap: _importSms, busy: _saving),
-              const SizedBox(height: AppSpacing.lg),
-            ],
-
-            // ---------------------------------------------------------
-            // Quick add — the user's frequent expenses, one tap each
-            // ---------------------------------------------------------
-            if (quickAdd.isNotEmpty) ...<Widget>[
-              const FieldLabel('Quick add', hint: 'Your frequent expenses'),
-              QuickAddChips(
-                suggestions: quickAdd,
-                categories: categories.categories,
-                currency: settings.currency,
-                selectedKey: quickAdded?.key,
-                enabled: !_saving,
-                onPicked: _applyQuickAdd,
+              CollapsibleSection(
+                label: 'Scan receipt or paste bank SMS',
+                icon: Icons.document_scanner_outlined,
+                summary: 'Optional',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    ScanReceiptCard(onTap: _scanReceipt, busy: _saving),
+                    const SizedBox(height: AppSpacing.sm),
+                    PasteSmsCard(onTap: _importSms, busy: _saving),
+                  ],
+                ),
               ),
               const SizedBox(height: AppSpacing.lg),
             ],
@@ -589,18 +526,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 tone: theme.colorScheme.primary,
                 message: 'Filled in from your receipt. Change anything that '
                     'is not right before saving.',
-              ),
-              const SizedBox(height: AppSpacing.lg),
-            ],
-
-            if (quickAdded != null) ...<Widget>[
-              AppNotice(
-                icon: Icons.auto_awesome_outlined,
-                tone: theme.colorScheme.primary,
-                message: 'Filled in from your usual '
-                    '“${quickAddName(quickAdded, categories.categories)}”. '
-                    '${quickAdded.amount == null ? 'Enter the amount (it varies) and change' : 'Change'}'
-                    ' anything that is not right before saving.',
               ),
               const SizedBox(height: AppSpacing.lg),
             ],
@@ -621,6 +546,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             // The expense's fields — shared with the statement imports
             // ---------------------------------------------------------
             ExpenseFields(
+              compact: true,
               categories: categories.categories,
               categoryId: _categoryId,
               categoryHint: categoryMissing ? 'Pick one' : null,
@@ -773,6 +699,18 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               ],
               isPersonal: SchemaCapabilities.personal ? _isPersonal : null,
               onPersonal: (bool value) => setState(() => _isPersonal = value),
+              groupField: SchemaCapabilities.expenseGroups
+                  ? GroupField(
+                      groups: _watchGroups(),
+                      value: _groupId,
+                      enabled: !_saving,
+                      onChanged: (String? id) => setState(() => _groupId = id),
+                      onCreate: _createGroup,
+                    )
+                  : null,
+              groupSummary: SchemaCapabilities.expenseGroups
+                  ? groupSummary(_watchGroups(), _groupId)
+                  : null,
               merchant: SchemaCapabilities.merchant ? _merchant : null,
               description: _description,
               tags: showTags ? _tags : null,
@@ -931,6 +869,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       notes: _notes.text,
       // Written only once migration 019 is in place.
       isPersonal: _isPersonal,
+      // Written only once migration 026 is in place; null: no group.
+      expenseGroupId: SchemaCapabilities.expenseGroups ? _groupId : null,
       emiPlanId: SchemaCapabilities.emi ? _emiPlanId : null,
       emiComponent: widget.expense?.emiComponent,
     );
@@ -940,6 +880,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       // An edit writes the plan only when the pick changed.
       writeEmiPlan:
           SchemaCapabilities.emi && _emiPlanId != widget.expense?.emiPlanId,
+      // The form shows the group, so what it holds is written (null clears it).
+      writeGroup: SchemaCapabilities.expenseGroups,
       // Marked, unmarked, or — when it never was and still is not, or its
       // claim could not be read — left alone.
       paidFor: _paidForOffered

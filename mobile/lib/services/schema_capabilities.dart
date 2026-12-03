@@ -58,6 +58,7 @@ class SchemaCapabilities {
   static bool _cardStatementAdjustments = false;
   static bool _repaymentDifferences = false;
   static bool _emiClose = false;
+  static bool _expenseGroups = false;
 
   static bool get resolved => _resolved;
 
@@ -171,6 +172,11 @@ class SchemaCapabilities {
   /// Builds on 016.
   static bool get emiClose => _emiClose;
 
+  /// `expense_groups` and `expenses.expense_group_id` (migration 026): trips
+  /// and events grouping expenses. Until both exist the link is never read or
+  /// written, and the groups screens say the migration is needed.
+  static bool get expenseGroups => _expenseGroups;
+
   /// True only when everything Phase 2 needs to record a debit is present.
   ///
   /// The expense link is required: without it an expense cannot say which
@@ -203,6 +209,7 @@ class SchemaCapabilities {
       if (!_cardStatementAdjustments) 'card statement adjustments (023)',
       if (!_repaymentDifferences) 'repayments that differ from what is owed (024)',
       if (!_emiClose) 'closing EMI plans (025)',
+      if (!_expenseGroups) 'expense groups (026)',
     ];
     return missing.join(', ');
   }
@@ -289,6 +296,9 @@ class SchemaCapabilities {
               _probe(client, 'receivables', 'accepted_overpayment, waived_shortfall'),
               // 36: when and why an EMI plan was closed (025).
               _probe(client, 'emi_plans', 'closed_on, close_reason'),
+              // 37–38: expense groups (026).
+              _probe(client, 'expense_groups', 'id, name, note, start_date, end_date'),
+              _probe(client, 'expenses', 'expense_group_id'),
             ]));
 
     _merchant = results[0];
@@ -321,6 +331,8 @@ class SchemaCapabilities {
     _cardStatementAdjustments = _creditCards && results[33] && results[34];
     _repaymentDifferences = _treatments && results[35];
     _emiClose = _emi && results[36];
+    // One migration adds the table and the link; groups need no other feature.
+    _expenseGroups = results[37] && results[38];
     _resolved = true;
   }
 
@@ -399,6 +411,7 @@ class SchemaCapabilities {
     bool? cardStatementAdjustments,
     bool? repaymentDifferences,
     bool? emiClose,
+    bool? expenseGroups,
   }) {
     _merchant = merchant ?? _merchant;
     _bankAccounts = bankAccounts ?? _bankAccounts;
@@ -423,6 +436,7 @@ class SchemaCapabilities {
     _cardStatementAdjustments = cardStatementAdjustments ?? _cardStatementAdjustments;
     _repaymentDifferences = repaymentDifferences ?? _repaymentDifferences;
     _emiClose = emiClose ?? _emiClose;
+    _expenseGroups = expenseGroups ?? _expenseGroups;
     _resolved = true;
   }
 
@@ -451,5 +465,6 @@ class SchemaCapabilities {
     _cardStatementAdjustments = false;
     _repaymentDifferences = false;
     _emiClose = false;
+    _expenseGroups = false;
   }
 }

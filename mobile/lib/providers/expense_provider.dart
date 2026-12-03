@@ -276,6 +276,7 @@ class ExpenseProvider extends AsyncProvider {
     PaidForChange paidFor = const PaidForChange.keep(),
     List<String>? tags,
     bool writeEmiPlan = false,
+    bool writeGroup = false,
   }) async {
     _saveWarning = null;
     final bool isNew = expense.id.isEmpty;
@@ -283,7 +284,11 @@ class ExpenseProvider extends AsyncProvider {
     final bool ok = await guard(() async {
       saved = isNew
           ? await _repository.create(expense)
-          : await _repository.update(expense, writeEmiPlan: writeEmiPlan);
+          : await _repository.update(
+              expense,
+              writeEmiPlan: writeEmiPlan,
+              writeGroup: writeGroup,
+            );
     });
     final Expense? row = saved;
     if (!ok || row == null) return false;

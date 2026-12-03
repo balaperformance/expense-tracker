@@ -5,6 +5,7 @@ import '../core/theme/app_spacing.dart';
 import '../models/tag.dart';
 import '../models/tag_rules.dart';
 import 'common/app_fields.dart';
+import 'common/collapsible_section.dart';
 
 /// Tags on an expense or income: type one and press Done (or a comma), or
 /// tap an existing tag. Existing tags are always offered — narrowed as you
@@ -22,7 +23,14 @@ class TagField extends StatelessWidget {
     required this.onChanged,
     this.known = const <Tag>[],
     this.enabled = true,
+    this.foldInput = false,
   });
+
+  /// Add/Edit Expense: the text box folds away under a "Tags" row, while the
+  /// chips — the expense's tags and the ones that can be added — always show,
+  /// so most tags are picked with a tap. Folding the box with a name still
+  /// typed adds that tag rather than dropping it.
+  final bool foldInput;
 
   final List<String> tags;
   final TextEditingController draft;
@@ -78,33 +86,48 @@ class TagField extends StatelessWidget {
         final String? fresh =
             full ? null : TagRules.newTagFor(known, tags, value.text);
 
+        final Widget field = TextField(
+          controller: draft,
+          enabled: enabled && !full,
+          // Folded, the box appears only when the user opens it: take the cursor.
+          autofocus: foldInput,
+          textInputAction: TextInputAction.done,
+          textCapitalization: TextCapitalization.none,
+          autocorrect: false,
+          enableSuggestions: false,
+          inputFormatters: <TextInputFormatter>[
+            LengthLimitingTextInputFormatter(TagRules.maxLength),
+          ],
+          decoration: InputDecoration(
+            hintText: full ? 'Tag limit reached' : 'Add tags',
+            prefixIcon: const Icon(
+              Icons.tag_rounded,
+              size: AppSpacing.iconMd,
+            ),
+          ),
+          onChanged: _typed,
+          // Adds the tag and keeps the keyboard up for the next one.
+          onEditingComplete: () {
+            if (draft.text.trim().isNotEmpty) _commit(draft.text);
+          },
+        );
+
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            TextField(
-              controller: draft,
-              enabled: enabled && !full,
-              textInputAction: TextInputAction.done,
-              textCapitalization: TextCapitalization.none,
-              autocorrect: false,
-              enableSuggestions: false,
-              inputFormatters: <TextInputFormatter>[
-                LengthLimitingTextInputFormatter(TagRules.maxLength),
-              ],
-              decoration: InputDecoration(
-                hintText: full ? 'Tag limit reached' : 'Add tags',
-                prefixIcon: const Icon(
-                  Icons.tag_rounded,
-                  size: AppSpacing.iconMd,
-                ),
-              ),
-              onChanged: _typed,
-              // Adds the tag and keeps the keyboard up for the next one.
-              onEditingComplete: () {
-                if (draft.text.trim().isNotEmpty) _commit(draft.text);
-              },
-            ),
+            if (foldInput)
+              CollapsibleSection(
+                label: 'Tags',
+                icon: Icons.tag_rounded,
+                summary: full ? 'Tag limit reached' : 'Search or add a tag',
+                onOpenChanged: (bool open) {
+                  if (!open && draft.text.trim().isNotEmpty) _commit(draft.text);
+                },
+                child: field,
+              )
+            else
+              field,
             if (tags.isNotEmpty ||
                 fresh != null ||
                 suggestions.isNotEmpty) ...<Widget>[

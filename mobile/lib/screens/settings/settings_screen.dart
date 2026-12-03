@@ -34,6 +34,7 @@ import 'budgets_screen.dart';
 import 'change_password_sheet.dart';
 import 'notifications_section.dart';
 import 'categories_screen.dart';
+import '../groups/expense_groups_screen.dart';
 import 'hashtags_screen.dart';
 import 'payment_methods_screen.dart';
 
@@ -227,6 +228,15 @@ class SettingsScreen extends StatelessWidget {
                     title: 'Hashtags',
                     subtitle: 'Delete tags you no longer use',
                     onTap: () => _push(context, const HashtagsScreen()),
+                  ),
+                // Expense groups need migration 026.
+                if (SchemaCapabilities.expenseGroups)
+                  _row(
+                    context,
+                    icon: Icons.folder_outlined,
+                    title: 'Expense groups',
+                    subtitle: 'Trips and events, with what each cost',
+                    onTap: () => _push(context, const ExpenseGroupsScreen()),
                   ),
                 _row(
                   context,

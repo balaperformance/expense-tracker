@@ -14,6 +14,7 @@ import '../models/tag_rules.dart';
 import 'category_avatar.dart';
 import 'common/app_buttons.dart';
 import 'common/app_fields.dart';
+import 'common/collapsible_section.dart';
 import 'common/money_text.dart';
 import 'common/surface_card.dart';
 import 'payment_method_chips.dart';
@@ -67,7 +68,21 @@ class ExpenseFields extends StatelessWidget {
     this.methodHint,
     this.enabled = true,
     this.onRecordBillPayment,
+    this.compact = false,
+    this.groupField,
+    this.groupSummary,
   });
+
+  /// Add/Edit Expense: the optional EMI picker, the tag text box and the notes
+  /// box start folded, each under a row that says what it holds, so the form
+  /// stays short; the tag chips always show. The statement import editors
+  /// leave this off.
+  final bool compact;
+
+  /// The expense group picker (migration 026), when the context offers it —
+  /// see [GroupField]. [groupSummary] is its folded row's line.
+  final Widget? groupField;
+  final String? groupSummary;
 
   final List<ExpenseCategory> categories;
   final String? categoryId;
@@ -217,28 +232,22 @@ class ExpenseFields extends StatelessWidget {
         ...afterCategory,
         ...funding,
         if (emiPlans.isNotEmpty && onEmiPicked != null) ...<Widget>[
-          // The explanation sits under the chips: beside the label it does
-          // not fit a 360 dp phone.
-          const FieldLabel('EMI', hint: 'Optional'),
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            children: <Widget>[
-              for (final EmiPlan plan in emiPlans)
-                AppChoiceChip(
-                  label: _emiLabel(plan),
-                  icon: Icons.all_inclusive_rounded,
-                  selected: emiPlanId == plan.id,
-                  enabled: enabled,
-                  onSelected: () => onEmiPicked!(plan),
-                ),
-            ],
-          ),
-          if (emiPlanId == null) ...<Widget>[
-            const SizedBox(height: AppSpacing.xs),
-            Text('A month’s payment lowers what is pending.', style: theme.textTheme.labelSmall),
+          if (compact)
+            CollapsibleSection(
+              label: 'EMI',
+              icon: Icons.all_inclusive_rounded,
+              summary: _chosenEmi?.title ?? 'Optional',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _emiPicker(theme),
+              ),
+            )
+          else ...<Widget>[
+            // The explanation sits under the chips: beside the label it does
+            // not fit a 360 dp phone.
+            const FieldLabel('EMI', hint: 'Optional'),
+            ..._emiPicker(theme),
           ],
-          ..._pendingAfter(theme),
           const SizedBox(height: AppSpacing.lg),
         ],
         if (paidFor.isNotEmpty) ...<Widget>[
@@ -251,6 +260,20 @@ class ExpenseFields extends StatelessWidget {
             enabled: enabled,
             onChanged: onPersonal!,
           ),
+          const SizedBox(height: AppSpacing.lg),
+        ],
+        if (groupField != null) ...<Widget>[
+          if (compact)
+            CollapsibleSection(
+              label: 'Group',
+              icon: Icons.folder_outlined,
+              summary: groupSummary,
+              child: groupField!,
+            )
+          else ...<Widget>[
+            const FieldLabel('Group', hint: 'Optional'),
+            groupField!,
+          ],
           const SizedBox(height: AppSpacing.lg),
         ],
         if (showDetails) ...<Widget>[
@@ -292,21 +315,12 @@ class ExpenseFields extends StatelessWidget {
                     known: knownTags,
                     enabled: enabled,
                     onChanged: onTags!,
+                    foldInput: compact,
                   ),
                   const SizedBox(height: AppSpacing.sm),
                 ],
                 if (notes != null)
-                  TextFormField(
-                    controller: notes,
-                    enabled: enabled,
-                    maxLines: 2,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(
-                      hintText: 'Notes',
-                      alignLabelWithHint: true,
-                      prefixIcon: Icon(Icons.notes_rounded, size: AppSpacing.iconMd),
-                    ),
-                  ),
+                  compact ? _foldedNotes(notes!) : _notesField(notes!),
                 if (showMethods) ...<Widget>[
                   const SizedBox(height: AppSpacing.md),
                   Row(
@@ -377,6 +391,75 @@ class ExpenseFields extends StatelessWidget {
             builder: (BuildContext context, Widget? _) => build(context),
           );
   }
+
+  /// The notes box. [autofocus] when it appears because the user opened it.
+  Widget _notesField(TextEditingController controller, {bool autofocus = false}) =>
+      TextFormField(
+        controller: controller,
+        enabled: enabled,
+        autofocus: autofocus,
+        maxLines: 2,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(
+          hintText: 'Notes',
+          alignLabelWithHint: true,
+          prefixIcon: Icon(Icons.notes_rounded, size: AppSpacing.iconMd),
+        ),
+      );
+
+  /// The notes folded under a "Notes" row that shows their first line, so the
+  /// tags above stay in view; opening it puts the cursor in the box.
+  Widget _foldedNotes(TextEditingController controller) =>
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        child: _notesField(controller, autofocus: true),
+        builder: (BuildContext context, TextEditingValue value, Widget? field) =>
+            CollapsibleSection(
+          label: 'Notes',
+          icon: Icons.notes_rounded,
+          summary: notesSummary(value.text),
+          child: field!,
+        ),
+      );
+
+  /// The folded notes' line: the first line of what is written, or that they
+  /// are optional.
+  @visibleForTesting
+  static String notesSummary(String notes) {
+    final String first = notes.trim().split('\n').first.trim();
+    return first.isEmpty ? 'Optional' : first;
+  }
+
+  /// The chosen plan, if it is one of [emiPlans].
+  EmiPlan? get _chosenEmi {
+    for (final EmiPlan p in emiPlans) {
+      if (p.id == emiPlanId) return p;
+    }
+    return null;
+  }
+
+  /// The EMI chips, the hint under them and "Pending after this".
+  List<Widget> _emiPicker(ThemeData theme) => <Widget>[
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          children: <Widget>[
+            for (final EmiPlan plan in emiPlans)
+              AppChoiceChip(
+                label: _emiLabel(plan),
+                icon: Icons.all_inclusive_rounded,
+                selected: emiPlanId == plan.id,
+                enabled: enabled,
+                onSelected: () => onEmiPicked!(plan),
+              ),
+          ],
+        ),
+        if (emiPlanId == null) ...<Widget>[
+          const SizedBox(height: AppSpacing.xs),
+          Text('A month’s payment lowers what is pending.', style: theme.textTheme.labelSmall),
+        ],
+        ..._pendingAfter(theme),
+      ];
 
   /// "Home loan · ₹36,000 pending": the plan and what is left on it.
   String _emiLabel(EmiPlan plan) {

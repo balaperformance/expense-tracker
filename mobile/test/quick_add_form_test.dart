@@ -1,7 +1,7 @@
-// Quick add on the Add expense form, rendered at the Armor X8's real size
-// (360 x 720 dp) over fake repositories: the chips appear only on a blank new
-// expense, and a tap fills the form without saving anything. Nothing touches
-// a network and every purchase is invented.
+// The Add expense form, rendered at the Armor X8's real size (360 x 720 dp)
+// over fake repositories: Quick add (frequent-expense chips) was removed from
+// it, and whose money a purchase is. Nothing touches a network and every
+// purchase is invented.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,7 +13,6 @@ import 'package:expense_tracker/core/theme/app_theme.dart';
 import 'package:expense_tracker/models/bank_account.dart';
 import 'package:expense_tracker/models/expense.dart';
 import 'package:expense_tracker/models/expense_category.dart';
-import 'package:expense_tracker/models/expense_prefill.dart';
 import 'package:expense_tracker/models/ledger_entry.dart';
 import 'package:expense_tracker/models/payment_method.dart';
 import 'package:expense_tracker/providers/auth_provider.dart';
@@ -227,9 +226,6 @@ Future<FakeHistory> pumpForm(WidgetTester tester, Widget screen) async {
   return expenses;
 }
 
-bool chipSelected(WidgetTester tester, String label) =>
-    tester.widget<AppChoiceChip>(find.widgetWithText(AppChoiceChip, label)).selected;
-
 /// Scrolls [finder] into view. The form's fields are built in one piece, so
 /// a chip can exist off-screen: it is also brought fully into view.
 Future<void> scrollTo(WidgetTester tester, Finder finder) async {
@@ -248,90 +244,14 @@ void main() {
       ));
   tearDown(SchemaCapabilities.debugReset);
 
-  testWidgets('a blank new expense offers the frequent ones, without overflow',
+  testWidgets('the form offers no Quick add and reads no purchase history',
       (WidgetTester tester) async {
     final FakeHistory expenses = await pumpForm(tester, const ExpenseFormScreen());
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Quick add'), findsOneWidget);
-    expect(find.text('Coffee · ₹120.00'), findsOneWidget);
-    expect(find.text('BigBasket'), findsOneWidget,
-        reason: 'its amount varies, so the chip shows none');
-    expect(find.textContaining('Team lunch'), findsNothing,
-        reason: 'paid for someone else, so not a habit');
-    expect(find.textContaining('Movie tickets'), findsNothing,
-        reason: "bought with someone else's money, so not a habit");
-    expect(expenses.reads, 1);
-  });
-
-  testWidgets('a chip fills the form like the last purchase and saves nothing',
-      (WidgetTester tester) async {
-    await pumpForm(tester, const ExpenseFormScreen());
-
-    await tester.tap(find.text('Coffee · ₹120.00'));
-    await tester.pumpAndSettle();
-
-    expect(tester.takeException(), isNull);
-    expect(find.textContaining('Filled in from your usual “Coffee”'),
-        findsOneWidget);
-    expect(find.text('120'), findsOneWidget, reason: 'the usual amount');
-    expect(chipSelected(tester, 'Coffee · ₹120.00'), isTrue);
-    expect(chipSelected(tester, 'Food'), isTrue);
-    await scrollTo(tester, find.widgetWithText(AppChoiceChip, 'Salary'));
-    expect(chipSelected(tester, 'Salary'), isTrue);
-    await scrollTo(tester, find.widgetWithText(AppChoiceChip, 'UPI'));
-    expect(chipSelected(tester, 'UPI'), isTrue);
-    expect(find.text('Coffee'), findsOneWidget, reason: 'the description');
-    // Still the form: nothing was written, the user saves when ready.
-    expect(find.text('Add expense'), findsWidgets);
-  });
-
-  testWidgets('switching chips never mixes two habits',
-      (WidgetTester tester) async {
-    await pumpForm(tester, const ExpenseFormScreen());
-
-    await tester.tap(find.text('Coffee · ₹120.00'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('BigBasket'));
-    await tester.pumpAndSettle();
-
-    expect(tester.takeException(), isNull);
-    expect(find.textContaining('Enter the amount (it varies)'), findsOneWidget);
-    expect(find.text('120'), findsNothing, reason: 'a varying amount is blank');
-    expect(chipSelected(tester, 'Groceries'), isTrue);
-    expect(chipSelected(tester, 'Food'), isFalse);
-    await scrollTo(tester, find.widgetWithText(AppChoiceChip, 'Cash'));
-    expect(chipSelected(tester, 'Cash'), isTrue,
-        reason: 'the groceries were paid in cash');
-    await scrollTo(tester, find.text('Weekly groceries'));
-    expect(find.text('BigBasket'), findsWidgets, reason: 'the merchant');
-    expect(find.text('Weekly groceries'), findsOneWidget);
-    await scrollTo(tester, find.widgetWithText(AppChoiceChip, 'UPI'));
-    expect(chipSelected(tester, 'UPI'), isFalse,
-        reason: 'no method last time, so the coffee one is cleared');
-  });
-
-  testWidgets('not offered when editing or when a scan filled the form',
-      (WidgetTester tester) async {
-    final FakeHistory editing = await pumpForm(
-      tester,
-      ExpenseFormScreen(expense: history.first),
-    );
     expect(find.text('Quick add'), findsNothing);
-    expect(editing.reads, 0, reason: 'nothing is read for an edit');
-
-    final FakeHistory scanned = await pumpForm(
-      tester,
-      const ExpenseFormScreen(
-        prefill: ExpensePrefill(
-          amount: 250,
-          source: ExpensePrefillSource.receiptScan,
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    expect(find.text('Quick add'), findsNothing);
-    expect(scanned.reads, 0);
+    expect(find.text('Coffee · ₹120.00'), findsNothing);
+    expect(expenses.reads, 0);
   });
 
   group('whose money (migration 019)', () {

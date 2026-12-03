@@ -3,8 +3,11 @@ import '../models/analytics.dart';
 import '../models/expense.dart';
 import '../models/expense_category.dart';
 import '../models/income.dart';
+import '../models/tag.dart';
+import '../models/tag_spending.dart';
 import '../repositories/expense_repository.dart';
 import '../repositories/income_repository.dart';
+import '../repositories/tag_repository.dart';
 import 'async_state.dart';
 
 /// Builds everything the dashboard shows in one pass.
@@ -15,11 +18,17 @@ class DashboardProvider extends AsyncProvider {
   DashboardProvider({
     required ExpenseRepository expenses,
     required IncomeRepository income,
+    TagRepository? tags,
   })  : _expenses = expenses,
-        _income = income;
+        _income = income,
+        _tags = tags;
 
   final ExpenseRepository _expenses;
   final IncomeRepository _income;
+
+  /// Reads the month's tags for Home's spending by tag; without it (tests)
+  /// there is none.
+  final TagRepository? _tags;
 
   static const int _trendMonths = 6;
 
@@ -140,6 +149,31 @@ class DashboardProvider extends AsyncProvider {
         (double sum, Income i) => sum + i.amount,
       );
 
+      // The month's spending by tag, from its own spending only. Tags are
+      // extra: if they cannot be read, Home shows the rest without them.
+      List<TagSpend> byTag = const <TagSpend>[];
+      final TagRepository? tags = _tags;
+      if (tags != null && monthExpenses.isNotEmpty) {
+        try {
+          final List<Object> read = await Future.wait<Object>(<Future<Object>>[
+            tags.fetchTags(userId),
+            tags.fetchExpenseTagLinksFor(
+              userId: userId,
+              expenseIds: <String>[for (final Expense e in monthExpenses) e.id],
+            ),
+          ]);
+          byTag = tagSpending(
+            <({String id, double amount})>[
+              for (final Expense e in monthExpenses) (id: e.id, amount: e.amount),
+            ],
+            read[1] as Map<String, List<String>>,
+            read[0] as List<Tag>,
+          );
+        } catch (_) {
+          byTag = const <TagSpend>[];
+        }
+      }
+
       _data = DashboardData(
         month: AppDateUtils.firstDayOf(anchor),
         totalExpense: totalExpense,
@@ -158,6 +192,7 @@ class DashboardProvider extends AsyncProvider {
                   income: incomeTotals[AppDateUtils.monthKey(m)] ?? 0,
                 ))
             .toList(),
+        tagSpending: byTag,
       );
 
       _stale = false;
