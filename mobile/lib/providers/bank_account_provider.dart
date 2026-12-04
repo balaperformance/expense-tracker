@@ -2,6 +2,7 @@ import '../core/constants/app_constants.dart';
 import '../core/errors/app_exception.dart';
 import '../core/utils/formatters.dart';
 import '../models/bank_account.dart';
+import '../models/ledger_entry.dart';
 import '../models/money_transfer.dart';
 import '../repositories/bank_account_repository.dart';
 import '../repositories/ledger_repository.dart';
@@ -69,6 +70,35 @@ class BankAccountProvider extends AsyncProvider {
 
   /// What the savings accounts hold, left out of [totalBalance].
   double get savingsBalance => savingsLeftOut(_balances).savings;
+
+  /// The month's transfers into and out of the savings accounts (see
+  /// [savingsMoves]); none before migrations 003 and 027, or without a
+  /// savings account. [month] is any day of it.
+  Future<
+      ({
+        List<LedgerEntry> movedIn,
+        List<LedgerEntry> movedOut,
+        double inTotal,
+        double outTotal,
+      })> savingsMovesFor({required String userId, required DateTime month}) async {
+    final List<BankAccount> savings = _balances
+        .map((BankAccountBalance b) => b.account)
+        .where((BankAccount a) => a.isSavings)
+        .toList();
+    if (!transfersAvailable || !SchemaCapabilities.savingsAccounts || savings.isEmpty) {
+      return savingsMoves(const <LedgerEntry>[], const <String>{});
+    }
+    final DateTime from = DateTime(month.year, month.month, 1);
+    final DateTime to = DateTime(month.year, month.month + 1, 1);
+    final List<List<LedgerEntry>> rows = await Future.wait(<Future<List<LedgerEntry>>>[
+      for (final BankAccount a in savings)
+        _ledger.fetchForAccount(userId: userId, accountId: a.id, from: from, toExclusive: to),
+    ]);
+    return savingsMoves(
+      rows.expand((List<LedgerEntry> r) => r),
+      savings.map((BankAccount a) => a.id).toSet(),
+    );
+  }
 
   /// How many accounts are savings accounts.
   int get savingsCount =>

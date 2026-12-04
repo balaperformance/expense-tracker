@@ -30,6 +30,7 @@ import '../../widgets/common/surface_card.dart';
 import '../../widgets/expense_fields.dart';
 import '../../widgets/paid_for_field.dart';
 import '../../widgets/tag_field.dart';
+import '../../models/savings.dart';
 
 /// The other side of a transfer, as the review item stores it.
 class _Target {
@@ -197,6 +198,14 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
   /// spelling.
   List<Tag> _knownTags = const <Tag>[];
   late _Target? _target = _Target.of(widget.row);
+  /// "Savings" picked in Record as (money out only): a transfer into one of
+  /// the user's savings accounts, or — when it went somewhere not tracked
+  /// here — an expense in the Savings category. Either way it is not
+  /// spending, and it counts on the Savings screen.
+  bool _savings = false;
+
+  /// Making the Savings category, when the user has none yet.
+  bool _makingSavingsCategory = false;
   List<String> _debitKinds = const <String>['expense', 'transfer'];
   List<String> _creditKinds = const <String>['income', 'refund', 'transfer'];
   String? _error;
@@ -211,6 +220,17 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
   @override
   void initState() {
     super.initState();
+    // A row that already is savings — a transfer into a savings account, or
+    // an expense in the Savings category — opens with Savings picked.
+    final List<BankAccount> accounts = context.read<StatementImportProvider>().accounts;
+    final List<ExpenseCategory> categories = context.read<CategoryProvider>().categories;
+    _savings = _debit &&
+        ((_kind == 'transfer' &&
+                _target?.type == 'account' &&
+                accounts.any((BankAccount a) => a.id == _target!.accountId && a.isSavings)) ||
+            (_kind == 'expense' &&
+                categories.any((ExpenseCategory c) =>
+                    c.id == _categoryId && isSavingsCategoryName(c.name))));
     // The valid kinds per direction are the engine's rule, not a copy.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final StatementImportProvider provider =
@@ -420,6 +440,8 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
             showSelectedIcon: false,
             onSelectionChanged: (Set<bool> v) => setState(() {
               _debit = v.first;
+              // Only money out is put into savings.
+              if (!_debit) _savings = false;
               if (!_kinds.contains(_kind)) _kind = _debit ? 'expense' : 'income';
               // Only money out can pay a card bill.
               if (!_debit && _target?.type == 'card') _target = null;
@@ -431,19 +453,31 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
         Wrap(
           spacing: AppSpacing.sm,
           runSpacing: AppSpacing.sm,
-          children: _kinds
-              .map((String k) => AppChoiceChip(
-                    label: _kindLabels[k] ?? k,
-                    selected: k == _kind,
-                    onSelected: () => setState(() {
-                      _kind = k;
-                      _error = null;
-                    }),
-                  ))
-              .toList(),
+          children: <Widget>[
+            ..._kinds.map((String k) => AppChoiceChip(
+                  label: _kindLabels[k] ?? k,
+                  selected: k == _kind && !_savings,
+                  onSelected: () => setState(() {
+                    _kind = k;
+                    _savings = false;
+                    _error = null;
+                  }),
+                )),
+            if (_debit)
+              AppChoiceChip(
+                label: 'Savings',
+                icon: Icons.savings_outlined,
+                selected: _savings,
+                onSelected: () => _pickSavings(provider, accounts, categories),
+              ),
+          ],
         ),
         // On its own line: beside the label it does not fit a phone's width.
-        if (_kind == 'refund' || _kind == 'transfer') ...<Widget>[
+        if (_savings) ...<Widget>[
+          const SizedBox(height: AppSpacing.xs),
+          Text('Put aside — not spending; shown on the Savings screen',
+              style: theme.textTheme.labelSmall),
+        ] else if (_kind == 'refund' || _kind == 'transfer') ...<Widget>[
           const SizedBox(height: AppSpacing.xs),
           Text('Balance only — not income or spending',
               style: theme.textTheme.labelSmall),
@@ -453,7 +487,10 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
           Text('Pays back something you paid for someone — not income',
               style: theme.textTheme.labelSmall),
         ],
-        if (_kind == 'transfer') ...<Widget>[
+        if (_savings) ...<Widget>[
+          const SizedBox(height: AppSpacing.lg),
+          ..._savingsTarget(theme, provider, accounts),
+        ] else if (_kind == 'transfer') ...<Widget>[
           const SizedBox(height: AppSpacing.lg),
           ..._transferTarget(theme, accounts, cards),
         ],
@@ -514,7 +551,14 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
             categories: categories,
             categoryId: _categoryId,
             categoryHint: issue?.field == 'category' ? 'Needed' : null,
-            onCategory: (String? id) => setState(() => _categoryId = id),
+            onCategory: (String? id) => setState(() {
+              _categoryId = id;
+              if (_savings &&
+                  !categories.any((ExpenseCategory c) =>
+                      c.id == id && isSavingsCategoryName(c.name))) {
+                _savings = false;
+              }
+            }),
             funding: _fixedAccount(accounts, row, 'Paid from'),
             emiPlans: SchemaCapabilities.emi && !_reimbursable
                 ? cardProvider.plansForExpense(keepId: row.emiPlanId)
@@ -577,6 +621,119 @@ class _ImportRowSheetState extends State<ImportRowSheet> {
         ],
       ],
     );
+  }
+
+  /// The user's savings accounts this row can be moved into (both legs of a
+  /// transfer need migration 003).
+  List<BankAccount> _savingsAccounts(List<BankAccount> accounts) => SchemaCapabilities.transfers
+      ? accounts
+          .where((BankAccount a) => a.isSavings && a.isActive && a.id != _bankAccountId)
+          .toList()
+      : const <BankAccount>[];
+
+  /// Savings picked: into the one savings account there is (a transfer), a
+  /// choice when there are several, or the Savings category when there are
+  /// none — made when the user has no Savings category yet.
+  Future<void> _pickSavings(
+    StatementImportProvider provider,
+    List<BankAccount> accounts,
+    List<ExpenseCategory> categories,
+  ) async {
+    final List<BankAccount> savings = _savingsAccounts(accounts);
+    setState(() {
+      _savings = true;
+      _error = null;
+      if (savings.isNotEmpty) {
+        _kind = 'transfer';
+        final bool already = _target?.type == 'account' &&
+            savings.any((BankAccount a) => a.id == _target!.accountId);
+        if (!already) _target = savings.length == 1 ? _Target.account(savings.first.id) : null;
+      } else {
+        _kind = 'expense';
+      }
+    });
+    if (_kind == 'expense') await _useSavingsCategory(provider, categories);
+  }
+
+  /// Files the row under the Savings category, making it when there is none.
+  Future<void> _useSavingsCategory(
+    StatementImportProvider provider,
+    List<ExpenseCategory> categories,
+  ) async {
+    for (final ExpenseCategory c in categories) {
+      if (isSavingsCategoryName(c.name)) {
+        setState(() => _categoryId = c.id);
+        return;
+      }
+    }
+    setState(() => _makingSavingsCategory = true);
+    ExpenseCategory? made;
+    try {
+      made = await provider.categoryNamed(savingsCategoryName);
+    } catch (_) {
+      made = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _makingSavingsCategory = false;
+      if (made != null) {
+        _categoryId = made.id;
+      } else {
+        _error = 'The Savings category could not be made. Add it in Categories, then try again.';
+      }
+    });
+  }
+
+  /// Where money put into savings went: one of the user's savings accounts
+  /// (a transfer — both balances change), or somewhere not tracked here (an
+  /// expense in the Savings category).
+  List<Widget> _savingsTarget(
+    ThemeData theme,
+    StatementImportProvider provider,
+    List<BankAccount> accounts,
+  ) {
+    final List<BankAccount> savings = _savingsAccounts(accounts);
+    final List<ExpenseCategory> categories = context.read<CategoryProvider>().categories;
+    return <Widget>[
+      const FieldLabel('Put into', isRequired: true),
+      Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.sm,
+        children: <Widget>[
+          for (final BankAccount a in savings)
+            AppChoiceChip(
+              label: a.displayLabel,
+              icon: Icons.savings_outlined,
+              selected: _kind == 'transfer' && _target == _Target.account(a.id),
+              onSelected: () => setState(() {
+                _kind = 'transfer';
+                _target = _Target.account(a.id);
+                _error = null;
+              }),
+            ),
+          AppChoiceChip(
+            label: savings.isEmpty ? 'Savings category' : 'Savings not tracked here',
+            icon: Icons.savings_outlined,
+            selected: _kind == 'expense',
+            enabled: !_makingSavingsCategory,
+            onSelected: () {
+              setState(() {
+                _kind = 'expense';
+                _error = null;
+              });
+              _useSavingsCategory(provider, categories);
+            },
+          ),
+        ],
+      ),
+      const SizedBox(height: AppSpacing.xs),
+      Text(
+        _kind == 'transfer'
+            ? 'Moved into your savings account: both balances change. Not spending.'
+            : 'Recorded in the Savings category: not counted as spending.',
+        style: theme.textTheme.labelSmall,
+      ),
+    ];
   }
 
   /// Where a transfer went (money out) or came from (money in): another of

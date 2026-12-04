@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
+import '../../models/rent.dart';
 import 'public_app_url.dart';
 
 class EnvConfig {
@@ -24,6 +25,17 @@ class EnvConfig {
   /// [PublicAppUrl].
   static String? get publicAppUrl =>
       PublicAppUrl.resolve(optional(PublicAppUrl.envKey));
+
+  /// The user's rent payees, from `RENT_PAYEES` (comma-separated) — kept in
+  /// the git-ignored `.env` because the names are personal. Empty when unset
+  /// or before [load].
+  static List<String> get rentPayees {
+    try {
+      return parseRentPayees(dotenv.env['RENT_PAYEES']);
+    } catch (_) {
+      return const <String>[];
+    }
+  }
 
   /// Loads the `.env` asset. Must be called before [supabaseUrl] is read.
   static Future<void> load() => dotenv.load(fileName: '.env');

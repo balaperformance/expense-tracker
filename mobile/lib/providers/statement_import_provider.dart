@@ -22,6 +22,8 @@ import '../repositories/tag_repository.dart';
 import '../services/schema_capabilities.dart';
 import '../services/statement_import/statement_engine.dart';
 import 'async_state.dart';
+import '../models/rent.dart';
+import '../core/config/env_config.dart';
 
 /// The ledger rows and the hand-added entries a session is checked against.
 typedef _Recorded = ({
@@ -516,14 +518,20 @@ class StatementImportProvider extends AsyncProvider {
     required LedgerRepository ledger,
     required TagRepository tags,
     CreditCardRepository? cards,
+    List<String> Function()? rentPayees,
   })  : _engine = engine,
         _expenses = expenses,
         _income = income,
         _ledger = ledger,
         _tags = tags,
-        _cardRepository = cards;
+        _cardRepository = cards,
+        _rentPayees = rentPayees ?? (() => EnvConfig.rentPayees);
 
   final StatementEngine _engine;
+
+  /// Who the user pays rent to (`RENT_PAYEES` in the git-ignored .env):
+  /// handed to the engine, which files those payments under Rent.
+  final List<String> Function() _rentPayees;
   final ExpenseRepository _expenses;
   final IncomeRepository _income;
   final LedgerRepository _ledger;
@@ -551,6 +559,11 @@ class StatementImportProvider extends AsyncProvider {
   List<BankAccount> _accounts = <BankAccount>[];
   List<ExpenseCategory> _categories = <ExpenseCategory>[];
   List<CreditCard> _cards = <CreditCard>[];
+
+  /// Finds the user's category of that name, making it when there is none
+  /// (Rent for a rent payment, Savings for money put into savings). Set by
+  /// [begin]; without it rows keep the category the engine resolved.
+  Future<ExpenseCategory?> Function(String name)? _ensureCategory;
 
   final List<ImportedStatement> _statements = <ImportedStatement>[];
   final List<PickedStatementFile> _files = <PickedStatementFile>[];
@@ -636,6 +649,7 @@ class StatementImportProvider extends AsyncProvider {
     required List<BankAccount> accounts,
     required List<ExpenseCategory> categories,
     required List<CreditCard> cards,
+    Future<ExpenseCategory?> Function(String name)? ensureCategory,
   }) {
     final BankAccount? target = account ?? (card == null ? null : cardAsAccount(card));
     if (target == null) return;
@@ -648,7 +662,46 @@ class StatementImportProvider extends AsyncProvider {
     _accounts = accounts;
     _categories = categories;
     _cards = cards;
+    _ensureCategory = ensureCategory;
     safeNotify();
+  }
+
+  /// The category named [name] (ignoring case and spaces), made when the
+  /// user has none and [begin] was given the means; null otherwise.
+  Future<ExpenseCategory?> categoryNamed(String name) async {
+    final String key = name.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
+    for (final ExpenseCategory c in _categories) {
+      if (c.name.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase() == key) return c;
+    }
+    final Future<ExpenseCategory?> Function(String)? ensure = _ensureCategory;
+    if (ensure == null) return null;
+    final ExpenseCategory? made = await ensure(name);
+    if (made != null && !_categories.any((ExpenseCategory c) => c.id == made.id)) {
+      _categories = <ExpenseCategory>[..._categories, made];
+    }
+    return made;
+  }
+
+  /// Rows the engine filed under Rent (a rent payee) while the user has no
+  /// Rent category yet: it is made and the rows filed under it, so they are
+  /// not left under the catch-all. Rows already under Rent are unchanged.
+  Future<List<Map<String, Object?>>> _withRentCategory(List<Map<String, Object?>> rows) async {
+    bool rent(Map<String, Object?> r) =>
+        r['kind'] == 'expense' &&
+        ((r['category'] as String?)?.trim().toLowerCase() == rentCategoryName.toLowerCase());
+    if (!rows.any(rent)) return rows;
+    ExpenseCategory? category;
+    try {
+      category = await categoryNamed(rentCategoryName);
+    } catch (_) {
+      return rows; // Left under the category the engine chose; the user can change it.
+    }
+    if (category == null) return rows;
+    final String id = category.id;
+    return <Map<String, Object?>>[
+      for (final Map<String, Object?> r in rows)
+        rent(r) && r['categoryId'] != id ? <String, Object?>{...r, 'categoryId': id} : r,
+    ];
   }
 
   BankAccount? accountById(String id) {
@@ -705,6 +758,7 @@ class StatementImportProvider extends AsyncProvider {
         'accounts': _accounts.map(EngineJson.account).toList(),
         'categories': _categories.map(EngineJson.category).toList(),
         'cards': _cards.map(EngineJson.card).toList(),
+        'rentPayees': _rentPayees(),
       }))! as Map<String, Object?>;
       _pending = null;
       final Map<String, Object?> statementJson =
@@ -755,12 +809,15 @@ class StatementImportProvider extends AsyncProvider {
         'recorded': recorded,
         'cardPayments': cardPayments,
         'categories': _categories.map(EngineJson.category).toList(),
+        'rentPayees': _rentPayees(),
       }))! as List<Object?>;
+      final List<Map<String, Object?>> addedRows =
+          await _withRentCategory(added.cast<Map<String, Object?>>());
       _statements.add(statement);
       _files.add(file);
       _items = <Map<String, Object?>>[
         ..._items,
-        ...added.cast<Map<String, Object?>>(),
+        ...addedRows,
       ];
       await _refreshView();
     } on StatementEngineException catch (error) {

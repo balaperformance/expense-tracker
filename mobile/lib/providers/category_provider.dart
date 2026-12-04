@@ -70,6 +70,30 @@ class CategoryProvider extends AsyncProvider {
     });
   }
 
+  /// The category matching [matches] (by default: named [name], ignoring
+  /// case and spaces), made with [icon] and [color] when the user has none —
+  /// so a rule that files something under Rent or Savings always has the
+  /// category to file it under. Null when it could not be made.
+  Future<ExpenseCategory?> ensureNamed({
+    required String name,
+    required String icon,
+    required String color,
+    bool Function(String name)? matches,
+  }) async {
+    final String key = name.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
+    final bool Function(String) isIt = matches ??
+        (String n) => n.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase() == key;
+    for (final ExpenseCategory c in _categories) {
+      if (isIt(c.name)) return c;
+    }
+    final bool ok = await create(name: name, icon: icon, color: color);
+    if (!ok) return null;
+    for (final ExpenseCategory c in _categories) {
+      if (isIt(c.name)) return c;
+    }
+    return null;
+  }
+
   Future<bool> update({
     required String id,
     required String name,

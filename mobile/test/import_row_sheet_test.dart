@@ -375,4 +375,84 @@ void main() {
     expect(find.text('Family'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  // Savings in Record as: into a tracked savings account it is a transfer;
+  // somewhere not tracked here, an expense in the Savings category.
+  const List<BankAccount> withSavings = <BankAccount>[
+    BankAccount(id: 'a2', userId: 'u1', bankName: 'HDFC Bank', nickname: 'Salary Account', last4: '6459'),
+    BankAccount(id: 'a3', userId: 'u1', bankName: 'Indian Bank', nickname: 'Savings Account', last4: '4462', isSavings: true),
+  ];
+  const ExpenseCategory savingsCategory =
+      ExpenseCategory(id: 'c-save', userId: 'u1', name: 'Savings');
+
+  ImportRow salaryRow({String kind = 'expense', Map<String, Object?>? target, String? categoryId}) => ImportRow(
+        <String, Object?>{
+          'id': 's2:4',
+          'transactionDate': '2026-12-02',
+          'description': 'UPI-MR BALAMURUGANS-INCENTIVE',
+          'rawDescription': 'UPI-MR BALAMURUGANS-INCENTIVE',
+          'amount': 20000,
+          'transactionType': 'debit',
+          'kind': kind,
+          'categoryId': categoryId,
+          'bankAccountId': 'a2',
+          'accountStatus': 'matched',
+          if (target != null) 'transferTarget': target,
+          'selected': true,
+          'issues': <Object?>[],
+        },
+        const <String, Object?>{},
+      );
+
+  void beginWith(List<BankAccount> accounts, List<ExpenseCategory> categories) => import.begin(
+        userId: 'u1',
+        account: _accounts.first,
+        accounts: accounts,
+        categories: categories,
+        cards: const <CreditCard>[],
+      );
+
+  testWidgets('Savings moves the money into the savings account as a transfer',
+      (WidgetTester tester) async {
+    SchemaCapabilities.debugOverride(savingsAccounts: true);
+    beginWith(withSavings, const <ExpenseCategory>[]);
+    await pump(tester, salaryRow(), 360, opened: true);
+    await tester.tap(find.text('Savings'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Put into'), findsOneWidget);
+    expect(find.textContaining('Moved into your savings account'), findsOneWidget);
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(lastPatch()['kind'], 'transfer');
+    expect(lastPatch()['transferTarget'], <String, Object?>{'type': 'account', 'accountId': 'a3'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a transfer into a savings account opens with Savings picked',
+      (WidgetTester tester) async {
+    SchemaCapabilities.debugOverride(savingsAccounts: true);
+    beginWith(withSavings, const <ExpenseCategory>[]);
+    await pump(
+      tester,
+      salaryRow(kind: 'transfer', target: <String, Object?>{'type': 'account', 'accountId': 'a3'}),
+      360,
+    );
+    expect(find.textContaining('Put into'), findsOneWidget);
+    expect(find.textContaining('Transfer to'), findsNothing);
+  });
+
+  testWidgets('without a savings account, Savings is an expense in the Savings category',
+      (WidgetTester tester) async {
+    beginWith(_accounts, const <ExpenseCategory>[savingsCategory]);
+    await pump(tester, salaryRow(), 360, opened: true);
+    await tester.tap(find.text('Savings'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Recorded in the Savings category'), findsOneWidget);
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(lastPatch()['categoryId'], 'c-save');
+    expect(lastPatch().containsKey('kind'), isFalse, reason: 'it stays an expense');
+  });
 }

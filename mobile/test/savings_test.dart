@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:expense_tracker/models/bank_account.dart';
 import 'package:expense_tracker/models/expense.dart';
 import 'package:expense_tracker/models/expense_category.dart';
+import 'package:expense_tracker/models/ledger_entry.dart';
 import 'package:expense_tracker/models/savings.dart';
 import 'package:expense_tracker/providers/category_spending_provider.dart';
 import 'package:expense_tracker/repositories/expense_repository.dart';
@@ -146,5 +147,32 @@ void main() {
     expect(month.breakdown.map((c) => c.categoryId), <String?>['c-food']);
     expect(month.savings.map((Expense e) => e.id).toSet(), <String>{'rd', 'ppf'});
     expect(month.savingsTotal, 6500.25);
+  });
+
+  test('transfers into and out of savings are counted, not those between savings accounts', () {
+    final Map<String, dynamic> movements = fixture['movements'] as Map<String, dynamic>;
+    final List<LedgerEntry> rows = <LedgerEntry>[
+      for (final dynamic r in movements['rows'] as List<dynamic>)
+        LedgerEntry(
+          id: r['id'] as String,
+          userId: 'u1',
+          accountId: r['accountId'] as String,
+          direction: LedgerDirectionWire.parse(r['direction'] as String),
+          amount: (r['amount'] as num).toDouble(),
+          txnDate: DateTime(2026, 12, 2),
+          transferGroupId: r['transferGroupId'] as String?,
+          counterpartyAccountId: r['counterpartyAccountId'] as String?,
+          balanceAdjustmentId: r['balanceAdjustmentId'] as String?,
+        ),
+    ];
+    final Map<String, dynamic> expected = movements['expect'] as Map<String, dynamic>;
+    final moves = savingsMoves(
+      rows,
+      (movements['savingsAccounts'] as List<dynamic>).cast<String>().toSet(),
+    );
+    expect(moves.movedIn.map((LedgerEntry r) => r.id).toList(), expected['movedIn']);
+    expect(moves.movedOut.map((LedgerEntry r) => r.id).toList(), expected['movedOut']);
+    expect(moves.inTotal, (expected['inTotal'] as num).toDouble());
+    expect(moves.outTotal, (expected['outTotal'] as num).toDouble());
   });
 }

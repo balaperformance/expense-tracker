@@ -39,6 +39,8 @@ import '../expenses/expense_form_screen.dart';
 import '../income/income_form_screen.dart';
 import 'import_row_sheet.dart';
 import 'reconcile_view.dart';
+import '../../models/rent.dart';
+import '../../models/savings.dart';
 
 enum _Filter { all, selected, duplicates, attention }
 
@@ -151,6 +153,12 @@ class _ImportStatementScreenState extends State<ImportStatementScreen> {
           accounts: context.read<BankAccountProvider>().accounts,
           categories: context.read<CategoryProvider>().categories,
           cards: context.read<CreditCardProvider>().cards,
+          ensureCategory: (String name) => context.read<CategoryProvider>().ensureNamed(
+                name: name,
+                icon: name == rentCategoryName ? rentCategoryIcon : savingsCategoryIcon,
+                color: name == rentCategoryName ? rentCategoryColor : savingsCategoryColor,
+                matches: name == rentCategoryName ? null : isSavingsCategoryName,
+              ),
         );
   }
 

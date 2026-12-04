@@ -43,6 +43,10 @@ import 'paid_for_view.dart';
 import 'paste_sms_screen.dart';
 import 'receipt_scan_flow.dart';
 import 'repayment_sheet.dart';
+import '../../models/expense_category.dart';
+import '../../core/config/env_config.dart';
+import '../../models/rent.dart';
+import '../../models/savings.dart';
 
 /// Create or edit an expense.
 ///
@@ -232,6 +236,59 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       _categoryId = null;
       _setCategory(initial);
     }
+    // Rent to one of the rent payees: filed under Rent and tagged, once.
+    if (existing == null) {
+      _description.addListener(_maybeRent);
+      _merchant.addListener(_maybeRent);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeRent());
+    }
+  }
+
+  /// Set once a rent payee was recognised, so the user's own changes stick.
+  bool _rentApplied = false;
+
+  /// A new expense paid to one of the rent payees: filed under Rent (made
+  /// when the user has none) and tagged famspendings — only while no other
+  /// category is picked, and only once. Both can still be changed.
+  Future<void> _maybeRent() async {
+    if (_rentApplied || widget.isEditing || !mounted) return;
+    if (!isRentPayee(EnvConfig.rentPayees, <String?>[_description.text, _merchant.text])) return;
+    final CategoryProvider categories = context.read<CategoryProvider>();
+    final String? picked = categories.byId(_categoryId)?.name;
+    if (_categoryId != null &&
+        picked?.trim().toLowerCase() != rentCategoryName.toLowerCase()) {
+      return;
+    }
+    _rentApplied = true;
+    final ExpenseCategory? rent = await categories.ensureNamed(
+      name: rentCategoryName,
+      icon: rentCategoryIcon,
+      color: rentCategoryColor,
+    );
+    if (!mounted) return;
+    setState(() {
+      if (rent != null && _categoryId == null) _setCategory(rent.id);
+      if (_tagsOffered) _tags = withRentTags(_tags, _knownTags);
+    });
+  }
+
+  /// Files the expense under Savings, making the category when there is none.
+  Future<void> _pickSavingsCategory() async {
+    final ExpenseCategory? savings = await context.read<CategoryProvider>().ensureNamed(
+          name: savingsCategoryName,
+          icon: savingsCategoryIcon,
+          color: savingsCategoryColor,
+          matches: isSavingsCategoryName,
+        );
+    if (!mounted) return;
+    if (savings == null) {
+      setState(() => _error = 'The Savings category could not be made. Add it in Categories.');
+      return;
+    }
+    setState(() {
+      _setCategory(savings.id);
+      _submitted = false;
+    });
   }
 
   /// "Paid for someone else" can be saved (migration 005).
@@ -320,6 +377,44 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     );
     _categoryId = id;
     if (withAuto != null) _tags = withAuto;
+  }
+
+  /// Money put aside rather than spent: a quick way to the Savings category
+  /// while the user has none, and — once it is picked — what it means.
+  List<Widget> _savingsChoice(
+    ThemeData theme,
+    CategoryProvider categories,
+    BankAccountProvider accounts,
+  ) {
+    final bool exists = categories.categories
+        .any((ExpenseCategory c) => isSavingsCategoryName(c.name));
+    final bool picked = isSavingsCategoryName(categories.byId(_categoryId)?.name);
+    final bool hasSavingsAccounts =
+        accounts.accounts.any((BankAccount a) => a.isSavings && a.isActive);
+    if (exists && !picked) return const <Widget>[];
+    return <Widget>[
+      if (!exists)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AppChoiceChip(
+            label: 'Put into savings',
+            icon: Icons.savings_outlined,
+            selected: false,
+            enabled: !_saving,
+            onSelected: _pickSavingsCategory,
+          ),
+        ),
+      if (picked)
+        Text(
+          hasSavingsAccounts
+              ? 'Savings: not counted as spending; shown on the Savings screen. '
+                  'Moving money into your savings account? Use Transfer on Accounts, '
+                  'so both balances change.'
+              : 'Savings: not counted as spending; shown on the Savings screen.',
+          style: theme.textTheme.labelSmall,
+        ),
+      const SizedBox(height: AppSpacing.lg),
+    ];
   }
 
   /// Records money paid back for [claim], then shows the claim as it is now.
@@ -435,6 +530,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   void dispose() {
     _amount.dispose();
     _merchant.dispose();
+    _description.removeListener(_maybeRent);
+    _merchant.removeListener(_maybeRent);
     _description.dispose();
     _notes.dispose();
     _paidForPerson.dispose();
@@ -557,6 +654,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 _submitted = false;
               }),
               afterCategory: <Widget>[
+                ..._savingsChoice(theme, categories, accounts),
                 const FieldLabel('Date', isRequired: true),
                 DateField(
                   date: _date,
