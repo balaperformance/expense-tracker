@@ -35,6 +35,7 @@ import 'expense_filter_sheet.dart';
 import 'expense_form_screen.dart';
 import 'paid_for_view.dart';
 import 'repayment_sheet.dart';
+import '../../models/savings.dart';
 
 /// The expense ledger.
 ///
@@ -391,7 +392,11 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         groups.add(_DayGroup(expense.expenseDate));
       }
       groups.last.expenses.add(expense);
-      if (expense.isPersonal && !expense.isConvertedToEmi && !paidFor.containsKey(expense.id)) {
+      // Money put into savings is listed, never in the day's total.
+      if (expense.isPersonal &&
+          !expense.isConvertedToEmi &&
+          !paidFor.containsKey(expense.id) &&
+          !isSavingsCategoryName(expense.category?.name)) {
         groups.last.total += expense.amount;
       }
     }

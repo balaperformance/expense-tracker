@@ -32,6 +32,7 @@ class BankAccount {
     this.isActive = true,
     this.createdAt,
     this.kind = AccountKind.bank,
+    this.isSavings = false,
   });
 
   /// The cash account's name — also what web and older phone builds show.
@@ -46,6 +47,10 @@ class BankAccount {
   final bool isActive;
   final DateTime? createdAt;
   final AccountKind kind;
+
+  /// A savings account (migration 027): tracked — balance, statement,
+  /// transfers — but left out of the total balance. False before 027.
+  final bool isSavings;
 
   bool get isCash => kind == AccountKind.cash;
 
@@ -88,10 +93,13 @@ class BankAccount {
           : DateTime.parse(map['created_at'] as String),
       // Absent before migration 011: every account is then a bank account.
       kind: AccountKind.fromWire(map['kind'] as String?),
+      isSavings: map['is_savings'] == true,
     );
   }
 
-  Map<String, dynamic> toInsertMap() => <String, dynamic>{
+  /// [includeSavings]: migration 027 is in, so the savings flag is written.
+  /// Cash is never a savings account.
+  Map<String, dynamic> toInsertMap({bool includeSavings = false}) => <String, dynamic>{
         'user_id': userId,
         'bank_name': bankName.trim(),
         'nickname': nickname.trim(),
@@ -101,13 +109,15 @@ class BankAccount {
         // Only a cash account names its kind: the column defaults to 'bank',
         // and a database without it (before 011) can still take bank accounts.
         if (isCash) 'kind': kind.wire,
+        if (includeSavings) 'is_savings': isSavings && !isCash,
       };
 
-  Map<String, dynamic> toUpdateMap() => <String, dynamic>{
+  Map<String, dynamic> toUpdateMap({bool includeSavings = false}) => <String, dynamic>{
         'bank_name': bankName.trim(),
         'nickname': nickname.trim(),
         'last4': blankToNull(last4),
         'opening_balance': openingBalance,
+        if (includeSavings) 'is_savings': isSavings && !isCash,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
@@ -116,6 +126,7 @@ class BankAccount {
     String? nickname,
     String? last4,
     double? openingBalance,
+    bool? isSavings,
   }) {
     return BankAccount(
       id: id,
@@ -127,6 +138,7 @@ class BankAccount {
       isActive: isActive,
       createdAt: createdAt,
       kind: kind,
+      isSavings: isSavings ?? this.isSavings,
     );
   }
 }

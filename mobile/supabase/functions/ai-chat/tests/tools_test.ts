@@ -161,6 +161,19 @@ Deno.test("read: account balance is opening + credits − debits from the ledger
   assertEquals(data.total_balance, 57700);
 });
 
+Deno.test("read: a savings account is listed but left out of the total (migration 027)", async () => {
+  const db = new FakeDb().seedSeptember();
+  for (const account of db.accounts) if (account.nickname === "Savings") account.is_savings = true;
+  const data = await run(db, "get_account_balance", {});
+  const accounts = data.accounts as Array<{ name: string; balance: number; savings_account?: boolean }>;
+  assertEquals(accounts.find((a) => a.name === "Savings")?.savings_account, true);
+  assertEquals(data.total_balance, 52200);
+  assertEquals(data.savings_balance, 5500);
+  // Asked about that one account, its own balance is the answer.
+  const one = await run(db, "get_account_balance", { account: "Savings" });
+  assertEquals(one.total_balance, 5500);
+});
+
 Deno.test("read: account balance can be narrowed by a fuzzy account name", async () => {
   const db = new FakeDb().seedSeptember();
   const data = await run(db, "get_account_balance", { account: "hdfc" });

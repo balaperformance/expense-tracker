@@ -16,6 +16,7 @@ import '../../widgets/common/surface_card.dart';
 import '../../widgets/month_picker.dart';
 import '../../widgets/transaction_tile.dart';
 import '../expenses/expense_form_screen.dart';
+import '../accounts/savings_screen.dart';
 
 /// Every category's spending in one month — opened from the dashboard's
 /// "Where it went" card, for the month the dashboard shows. The figures are
@@ -46,6 +47,13 @@ class _CategorySpendingScreenState extends State<CategorySpendingScreen> {
   void _show(DateTime month) {
     setState(() => _month = DateTime(month.year, month.month, 1));
     _load();
+  }
+
+  Future<void> _openSavings() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => SavingsScreen(month: _month)),
+    );
+    if (mounted) _load();
   }
 
   Future<void> _openCategory(CategorySpend spend) async {
@@ -130,6 +138,38 @@ class _CategorySpendingScreenState extends State<CategorySpendingScreen> {
                   currency: currency,
                   showCounts: true,
                   onTap: _openCategory,
+                ),
+              ),
+            ],
+            if (spending != null && spending.savings.isNotEmpty) ...<Widget>[
+              const SizedBox(height: AppSpacing.md),
+              SurfaceCard(
+                onTap: _openSavings,
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.savings_outlined),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text('Savings', style: theme.textTheme.titleMedium),
+                          Text(
+                            'Put aside in ${Formatters.monthYear(_month)} · not counted as spending',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    MoneyText(
+                      spending.savingsTotal,
+                      currency: currency,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const Icon(Icons.chevron_right_rounded),
+                  ],
                 ),
               ),
             ],

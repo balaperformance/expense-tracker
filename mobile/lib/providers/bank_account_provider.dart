@@ -7,6 +7,7 @@ import '../repositories/bank_account_repository.dart';
 import '../repositories/ledger_repository.dart';
 import '../services/schema_capabilities.dart';
 import 'async_state.dart';
+import '../models/savings.dart';
 
 /// Bank accounts and their ledger-derived balances.
 ///
@@ -62,10 +63,16 @@ class BankAccountProvider extends AsyncProvider {
   @override
   bool get isEmptyData => _balances.isEmpty;
 
-  double get totalBalance => _balances.fold<double>(
-        0,
-        (double sum, BankAccountBalance b) => sum + b.currentBalance,
-      );
+  /// The day-to-day accounts and cash. Savings accounts (migration 027) are
+  /// tracked but put aside, so they are left out — as on the web.
+  double get totalBalance => savingsLeftOut(_balances).total;
+
+  /// What the savings accounts hold, left out of [totalBalance].
+  double get savingsBalance => savingsLeftOut(_balances).savings;
+
+  /// How many accounts are savings accounts.
+  int get savingsCount =>
+      _balances.where((BankAccountBalance b) => b.account.isSavings).length;
 
   BankAccount? byId(String? id) {
     if (id == null) return null;
@@ -123,6 +130,7 @@ class BankAccountProvider extends AsyncProvider {
     String? last4,
     required double openingBalance,
     AccountKind kind = AccountKind.bank,
+    bool isSavings = false,
   }) async {
     final String? userId = _userId;
     if (userId == null) return false;
@@ -136,6 +144,7 @@ class BankAccountProvider extends AsyncProvider {
         last4: last4,
         openingBalance: openingBalance,
         kind: kind,
+        isSavings: isSavings && kind != AccountKind.cash,
       ));
     });
 

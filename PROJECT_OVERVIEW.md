@@ -252,6 +252,7 @@ RLS: every user table has own-row `select/insert/update/delete` policies keyed o
 | 024 | `ui/supabase/` | approved repayment differences |
 | 025 | `ui/supabase/` | EMI close date + reason |
 | 026 | `ui/supabase/` | expense groups (`expense_groups`, `expenses.expense_group_id` with `ON DELETE SET NULL`) |
+| 027 | `ui/supabase/` | savings: `bank_accounts.is_savings` (left out of the total balance) and the Savings category added to `spending_excluded_expense_ids` |
 
 `ui/supabase/checks/022_find_duplicate_card_payments.sql` is a diagnostic query, not a migration.
 
@@ -442,7 +443,7 @@ shared quick-add fixture, and the shared engine bundle — but Dart models and `
 ### Quick checklist before changing things
 
 1. Which repo does the change belong to — and is `ui/` in the right one? (§7, first bullet)
-2. Does it need a migration? Add the next number (026), note it in §4, and extend the capabilities probe in both
+2. Does it need a migration? Add the next number (028), note it in §4, and extend the capabilities probe in both
    `ui/src/services/capabilities.ts` and `mobile/lib/services/schema_capabilities.dart`.
 3. Did you touch parsing, classification, duplicates, EMI/card import or insights? Rebuild the engine bundle and the APK.
 4. Did you touch a spending/balance definition? Update the TypeScript, Dart, SQL **and** `push-notify`/`ai-chat` copies, and run the parity tests.

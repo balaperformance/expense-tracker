@@ -25,7 +25,8 @@ class BankAccountRepository {
   /// fails the whole request.
   static String get _select =>
       'id, user_id, bank_name, nickname, last4, opening_balance, '
-      'is_active, created_at${SchemaCapabilities.cashAccount ? ', kind' : ''}';
+      'is_active, created_at${SchemaCapabilities.cashAccount ? ', kind' : ''}'
+      '${SchemaCapabilities.savingsAccounts ? ', is_savings' : ''}';
 
   Future<List<BankAccount>> fetchAll(String userId) async {
     try {
@@ -102,7 +103,7 @@ class BankAccountRepository {
     try {
       final Map<String, dynamic> row = await _client
           .from(_table)
-          .insert(account.toInsertMap())
+          .insert(account.toInsertMap(includeSavings: SchemaCapabilities.savingsAccounts))
           .select(_select)
           .single();
       return BankAccount.fromMap(row);
@@ -115,7 +116,7 @@ class BankAccountRepository {
     try {
       final Map<String, dynamic> row = await _client
           .from(_table)
-          .update(account.toUpdateMap())
+          .update(account.toUpdateMap(includeSavings: SchemaCapabilities.savingsAccounts))
           .eq('id', account.id)
           .eq('user_id', account.userId)
           .select(_select)

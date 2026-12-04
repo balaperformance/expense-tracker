@@ -20,6 +20,8 @@ export type AccountRow = {
   last4: string | null;
   opening_balance: number;
   is_active: boolean;
+  /** A savings account (migration 027): tracked, but left out of the total balance. */
+  is_savings?: boolean;
 };
 
 export type LedgerTotalRow = {
@@ -122,6 +124,8 @@ export type Capabilities = {
   personal?: boolean;
   /** `credit_cards` and `expenses.credit_card_id` (migration 004). */
   creditCards?: boolean;
+  /** `bank_accounts.is_savings` (migration 027): savings accounts left out of the total balance. */
+  savingsAccounts?: boolean;
 };
 
 export type NewExpense = {

@@ -59,6 +59,7 @@ export class SupabaseDb implements DbPort {
       personalIncome,
       cardTable,
       cardOnExpense,
+      savingsColumn,
     ] = await Promise.all([
       this.probe("expenses", "merchant"),
       this.probe("bank_accounts", "id"),
@@ -69,10 +70,12 @@ export class SupabaseDb implements DbPort {
       this.probe("income", "is_personal"),
       this.probe("credit_cards", "id"),
       this.probe("expenses", "credit_card_id"),
+      this.probe("bank_accounts", "is_savings"),
     ]);
     const personal = personalExpenses && personalIncome;
     const creditCards = cardTable && cardOnExpense;
-    const value = { merchant, bankAccounts, expenseBankLink, incomeBankLink, transfers, personal, creditCards };
+    const savingsAccounts = bankAccounts && savingsColumn;
+    const value = { merchant, bankAccounts, expenseBankLink, incomeBankLink, transfers, personal, creditCards, savingsAccounts };
     SupabaseDb.capabilityCache = { at: Date.now(), value };
     return value;
   }
@@ -118,9 +121,10 @@ export class SupabaseDb implements DbPort {
   }
 
   async listAccounts(userId: string): Promise<AccountRow[]> {
+    const savings = (await this.capabilities()).savingsAccounts === true;
     const { data, error } = await this.client
       .from("bank_accounts")
-      .select("id, bank_name, nickname, last4, opening_balance, is_active")
+      .select(`id, bank_name, nickname, last4, opening_balance, is_active${savings ? ", is_savings" : ""}`)
       .eq("user_id", userId)
       .order("created_at", { ascending: true });
     if (error) {
@@ -134,6 +138,7 @@ export class SupabaseDb implements DbPort {
       last4: (row.last4 as string | null) ?? null,
       opening_balance: Number(row.opening_balance ?? 0),
       is_active: row.is_active !== false,
+      is_savings: row.is_savings === true,
     }));
   }
 

@@ -4,6 +4,7 @@ import '../models/expense.dart';
 import '../models/expense_category.dart';
 import '../repositories/expense_repository.dart';
 import 'async_state.dart';
+import '../models/savings.dart';
 
 /// Spending by category for any month — the screens behind the dashboard's
 /// "Where it went" card.
@@ -77,10 +78,15 @@ class CategorySpendingProvider extends AsyncProvider {
         _earliest = earliest == null ? null : AppDateUtils.firstDayOf(earliest);
         _earliestRead = true;
       }
-      final List<Expense> own =
-          personalSpending(read[1]! as List<Expense>, read[0]! as Set<String>);
+      final List<Expense> month = read[1]! as List<Expense>;
+      final List<Expense> own = personalSpending(month, read[0]! as Set<String>);
+      // Savings are left out of spending by the exclusion list; they are
+      // kept here to be shown on their own.
+      final List<Expense> savings = month
+          .where((Expense e) => e.isPersonal && isSavingsCategoryName(e.category?.name))
+          .toList();
       _cache[AppDateUtils.monthKey(first)] =
-          buildCategoryMonthSpending(first, own, categories);
+          buildCategoryMonthSpending(first, own, categories, savings: savings);
       setReady();
     } catch (error) {
       setError(error);

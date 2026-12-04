@@ -22,6 +22,7 @@ import 'account_form_sheet.dart';
 import 'account_statement_screen.dart';
 import 'deposit_sheet.dart';
 import 'transfer_sheet.dart';
+import 'savings_screen.dart';
 
 /// Bank accounts, presented the way a banking app presents them.
 ///
@@ -156,9 +157,19 @@ class _AccountsScreenState extends State<AccountsScreen> {
         children: <Widget>[
           _TotalCard(
             total: provider.totalBalance,
-            accountCount: provider.balances.length,
+            accountCount: provider.balances.length - provider.savingsCount,
+            savingsLeftOut: provider.savingsCount > 0,
             currency: currency,
           ),
+          if (SchemaCapabilities.savingsAccounts || provider.savingsCount > 0) ...<Widget>[
+            const SizedBox(height: AppSpacing.md),
+            _SavingsRow(
+              balance: provider.savingsBalance,
+              count: provider.savingsCount,
+              currency: currency,
+              onOpen: _openSavings,
+            ),
+          ],
           if (provider.transfersAvailable) ...<Widget>[
             const SizedBox(height: AppSpacing.md),
             Align(
@@ -238,6 +249,13 @@ class _AccountsScreenState extends State<AccountsScreen> {
     if (changed == true) await _load(force: true);
   }
 
+  Future<void> _openSavings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SavingsScreen()),
+    );
+    if (mounted) await _load(force: true);
+  }
+
   Future<void> _openStatement(BankAccount account) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -254,11 +272,17 @@ class _TotalCard extends StatelessWidget {
     required this.total,
     required this.accountCount,
     required this.currency,
+    this.savingsLeftOut = false,
   });
 
   final double total;
+
+  /// The day-to-day accounts and cash the total is made of.
   final int accountCount;
   final String currency;
+
+  /// Some accounts are savings accounts, so they are not in [total].
+  final bool savingsLeftOut;
 
   @override
   Widget build(BuildContext context) {
@@ -296,7 +320,8 @@ class _TotalCard extends StatelessWidget {
               const SizedBox(height: AppSpacing.xxs),
               Text(
                 'Across $accountCount '
-                '${accountCount == 1 ? 'account' : 'accounts'}',
+                '${accountCount == 1 ? 'account' : 'accounts'}'
+                '${savingsLeftOut ? ' · savings not included' : ''}',
                 style: theme.textTheme.bodySmall,
               ),
             ],
@@ -338,6 +363,61 @@ class _CashOffer extends StatelessWidget {
           onPressed: onAdd,
         ),
         onTap: onAdd,
+      ),
+    );
+  }
+}
+
+/// What the savings accounts hold — left out of the total above — and the way
+/// to the Savings screen.
+class _SavingsRow extends StatelessWidget {
+  const _SavingsRow({
+    required this.balance,
+    required this.count,
+    required this.currency,
+    required this.onOpen,
+  });
+
+  final double balance;
+  final int count;
+  final String currency;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return SurfaceCard(
+      onTap: onOpen,
+      child: Row(
+        children: <Widget>[
+          IconWell(
+            icon: Icons.savings_outlined,
+            tone: ToneColors.income(context),
+            size: 40,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text('Savings', style: theme.textTheme.titleMedium),
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  count == 0
+                      ? 'Mark an account as savings · see what you saved'
+                      : '$count ${count == 1 ? 'account' : 'accounts'} · not in total',
+                  style: theme.textTheme.bodySmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          MoneyText(balance, currency: currency, style: theme.textTheme.titleMedium),
+          const Icon(Icons.chevron_right_rounded),
+        ],
       ),
     );
   }
@@ -415,7 +495,7 @@ class _AccountCard extends StatelessWidget {
                       ),
                       const SizedBox(height: AppSpacing.xxs),
                       Text(
-                        'Available',
+                        account.isSavings ? 'Savings · not in total' : 'Available',
                         style: theme.textTheme.labelSmall,
                       ),
                     ],

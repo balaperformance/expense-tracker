@@ -9,6 +9,7 @@ import '../repositories/expense_repository.dart';
 import '../repositories/income_repository.dart';
 import '../repositories/tag_repository.dart';
 import 'async_state.dart';
+import '../models/savings.dart';
 
 /// Builds everything the dashboard shows in one pass.
 ///
@@ -181,7 +182,8 @@ class DashboardProvider extends AsyncProvider {
         // Non-personal purchases are still recent activity — marked as such
         // in the row — though never spending.
         recentExpenses: allMonthExpenses
-            .where((Expense e) => !paidFor.contains(e.id))
+            .where((Expense e) =>
+                !paidFor.contains(e.id) || isSavingsCategoryName(e.category?.name))
             .take(5)
             .toList(),
         categoryBreakdown: buildCategoryBreakdown(monthExpenses, categories),

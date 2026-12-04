@@ -172,6 +172,7 @@ export const getAccountBalance: ToolDefinition = {
   name: "get_account_balance",
   kind: "read",
   description: "Current balance of the user's bank accounts, derived from the ledger. " +
+    "The total is the day-to-day accounts and cash: savings accounts are listed but left out of it. " +
     "Optionally narrow to one account by name.",
   parameters: {
     type: "object",
@@ -197,7 +198,13 @@ export const getAccountBalance: ToolDefinition = {
       if (!found.ok) return fail(found.error);
       balances = balances.filter((b) => b.account.id === found.row.id);
     }
-    const total = sum(balances.map((b) => b.balance));
+    // As the apps show it: savings accounts are tracked but not money to spend, so not in the
+    // total — unless the user asked about that one account.
+    const single = typeof args.account === "string";
+    const counted = single ? balances : balances.filter((b) => b.account.is_savings !== true);
+    const savings = balances.filter((b) => b.account.is_savings === true);
+    const total = sum(counted.map((b) => b.balance));
+    const savingsTotal = sum(savings.map((b) => b.balance));
     return ok({
       accounts: balances.map((b) => ({
         name: accountLabel(b.account),
@@ -205,9 +212,17 @@ export const getAccountBalance: ToolDefinition = {
         balance: b.balance,
         balance_text: money(ctx, b.balance),
         overdrawn: b.balance < 0,
+        ...(b.account.is_savings === true ? { savings_account: true } : {}),
       })),
       total_balance: total,
       total_balance_text: money(ctx, total),
+      ...(!single && savings.length
+        ? {
+          savings_balance: savingsTotal,
+          savings_balance_text: money(ctx, savingsTotal),
+          note: "Savings accounts are not included in total_balance.",
+        }
+        : {}),
       currency: ctx.currency,
     });
   },

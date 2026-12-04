@@ -17,6 +17,7 @@ import '../../widgets/common/app_buttons.dart';
 import '../../widgets/common/app_sheet.dart';
 import '../../widgets/common/state_views.dart';
 import '../../core/utils/formatters.dart';
+import '../../widgets/common/money_text.dart';
 
 /// Create or edit a bank account — or, with [cash], the user's cash balance,
 /// which needs only the cash on hand now: its name is always Cash.
@@ -61,6 +62,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   }
 
   bool get _isCash => widget.account?.isCash ?? widget.cash;
+
+  /// A savings account stays tracked but is left out of the total balance
+  /// (migration 027).
+  late bool _isSavings = widget.account?.isSavings ?? false;
 
   @override
   void initState() {
@@ -212,6 +217,25 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
               ),
             ),
 
+          if (!_isCash && SchemaCapabilities.savingsAccounts) ...<Widget>[
+            const SizedBox(height: AppSpacing.md),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _isSavings,
+              onChanged: _saving ? null : (bool v) => setState(() => _isSavings = v),
+              secondary: Icon(
+                Icons.savings_outlined,
+                color: ToneColors.income(context),
+              ),
+              title: const Text('Savings account'),
+              subtitle: Text(
+                'Tracked — balance, statement and transfers — but left out of '
+                'your total balance.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ],
+
           if (_error != null) ...<Widget>[
             const SizedBox(height: AppSpacing.lg),
             InlineError(message: _error!),
@@ -255,6 +279,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
               nickname: nickname,
               last4: last4,
               openingBalance: opening,
+              isSavings: !_isCash && _isSavings,
             ),
           )
         : await provider.create(
@@ -263,6 +288,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
             last4: last4,
             openingBalance: opening,
             kind: _isCash ? AccountKind.cash : AccountKind.bank,
+            isSavings: !_isCash && _isSavings,
           );
 
     if (!mounted) return;

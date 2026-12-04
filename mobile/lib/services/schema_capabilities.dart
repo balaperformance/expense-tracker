@@ -59,6 +59,7 @@ class SchemaCapabilities {
   static bool _repaymentDifferences = false;
   static bool _emiClose = false;
   static bool _expenseGroups = false;
+  static bool _savingsAccounts = false;
 
   static bool get resolved => _resolved;
 
@@ -177,6 +178,11 @@ class SchemaCapabilities {
   /// written, and the groups screens say the migration is needed.
   static bool get expenseGroups => _expenseGroups;
 
+  /// `bank_accounts.is_savings` (migration 027): savings accounts, tracked but
+  /// left out of the total balance. Until it exists the flag is never read or
+  /// written and every account counts.
+  static bool get savingsAccounts => _savingsAccounts;
+
   /// True only when everything Phase 2 needs to record a debit is present.
   ///
   /// The expense link is required: without it an expense cannot say which
@@ -210,6 +216,7 @@ class SchemaCapabilities {
       if (!_repaymentDifferences) 'repayments that differ from what is owed (024)',
       if (!_emiClose) 'closing EMI plans (025)',
       if (!_expenseGroups) 'expense groups (026)',
+      if (!_savingsAccounts) 'savings accounts (027)',
     ];
     return missing.join(', ');
   }
@@ -299,6 +306,8 @@ class SchemaCapabilities {
               // 37–38: expense groups (026).
               _probe(client, 'expense_groups', 'id, name, note, start_date, end_date'),
               _probe(client, 'expenses', 'expense_group_id'),
+              // 39: savings accounts (027).
+              _probe(client, 'bank_accounts', 'is_savings'),
             ]));
 
     _merchant = results[0];
@@ -333,6 +342,8 @@ class SchemaCapabilities {
     _emiClose = _emi && results[36];
     // One migration adds the table and the link; groups need no other feature.
     _expenseGroups = results[37] && results[38];
+    // Savings accounts mark bank accounts (002).
+    _savingsAccounts = _bankAccounts && results[39];
     _resolved = true;
   }
 
@@ -412,6 +423,7 @@ class SchemaCapabilities {
     bool? repaymentDifferences,
     bool? emiClose,
     bool? expenseGroups,
+    bool? savingsAccounts,
   }) {
     _merchant = merchant ?? _merchant;
     _bankAccounts = bankAccounts ?? _bankAccounts;
@@ -437,6 +449,7 @@ class SchemaCapabilities {
     _repaymentDifferences = repaymentDifferences ?? _repaymentDifferences;
     _emiClose = emiClose ?? _emiClose;
     _expenseGroups = expenseGroups ?? _expenseGroups;
+    _savingsAccounts = savingsAccounts ?? _savingsAccounts;
     _resolved = true;
   }
 
@@ -466,5 +479,6 @@ class SchemaCapabilities {
     _repaymentDifferences = false;
     _emiClose = false;
     _expenseGroups = false;
+    _savingsAccounts = false;
   }
 }

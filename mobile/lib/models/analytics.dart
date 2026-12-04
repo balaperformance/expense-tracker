@@ -171,6 +171,7 @@ class CategoryMonthSpending {
     required this.month,
     required this.total,
     required this.breakdown,
+    this.savings = const <Expense>[],
   });
 
   /// The first day of the month.
@@ -183,6 +184,14 @@ class CategoryMonthSpending {
   final List<CategorySpend> breakdown;
 
   bool get isEmpty => breakdown.isEmpty;
+
+  /// The month's expenses in the "Savings" category, newest first: put
+  /// aside, not spent, so they are in none of the figures above.
+  final List<Expense> savings;
+
+  /// What was put into savings this month.
+  double get savingsTotal =>
+      (savings.fold<int>(0, (int sum, Expense e) => sum + (e.amount * 100).round())) / 100;
 
   /// The category's figures for the month, or null when it has none. A null
   /// [categoryId] is the uncategorised group.
@@ -199,13 +208,15 @@ class CategoryMonthSpending {
 CategoryMonthSpending buildCategoryMonthSpending(
   DateTime month,
   List<Expense> personalExpenses,
-  List<ExpenseCategory> categories,
-) {
+  List<ExpenseCategory> categories, {
+  List<Expense> savings = const <Expense>[],
+}) {
   final List<CategorySpend> breakdown =
       buildCategoryBreakdown(personalExpenses, categories);
   return CategoryMonthSpending(
     month: DateTime(month.year, month.month, 1),
     total: breakdown.fold<double>(0, (double sum, CategorySpend c) => sum + c.total),
     breakdown: breakdown,
+    savings: savings,
   );
 }

@@ -10,6 +10,7 @@ import '../services/schema_capabilities.dart';
 import '../services/sms/sms_expense_draft.dart';
 import 'ledger_repository.dart';
 import 'paging.dart';
+import '../models/savings.dart';
 
 /// Reads and writes `public.expenses`.
 ///
@@ -300,15 +301,52 @@ class ExpenseRepository {
 
   /// Ids of the expenses that are not the user's own spending: paid on
   /// someone else's behalf (migration 005), every instalment of an EMI
-  /// someone else pays back (016), and purchases converted to EMI (022),
-  /// whose instalments are the spending instead.
+  /// someone else pays back (016), purchases converted to EMI (022), whose
+  /// instalments are the spending instead, and money filed under the
+  /// "Savings" category — put aside, not spent.
   ///
   /// With migration 022 this is the database's
   /// `spending_excluded_expense_ids` — the same list the web app, the push
-  /// notifications and the assistant read, so every total agrees. A list as
-  /// long as one response can hold is read again here, page by page, by the
-  /// same three rules.
+  /// notifications and the assistant read (with Savings once 027 is in), so
+  /// every total agrees. Savings is added here too, so the rule holds before
+  /// 027.
   Future<Set<String>> fetchPaidForExpenseIds({required String userId}) async {
+    final List<Object> read = await Future.wait<Object>(<Future<Object>>[
+      _claimExcludedIds(userId),
+      fetchSavingsExpenseIds(userId: userId),
+    ]);
+    return <String>{...read[0] as Set<String>, ...read[1] as List<String>};
+  }
+
+  /// Every expense filed under the user's "Savings" category (any letter
+  /// case) — money put aside, not spent.
+  Future<List<String>> fetchSavingsExpenseIds({required String userId}) async {
+    try {
+      final List<Map<String, dynamic>> categories = await _client
+          .from('categories')
+          .select('id, name')
+          .eq('user_id', userId);
+      final List<String> savings = <String>[
+        for (final Map<String, dynamic> c in categories)
+          if (isSavingsCategoryName(c['name'] as String?)) c['id'] as String,
+      ];
+      if (savings.isEmpty) return const <String>[];
+      final List<Map<String, dynamic>> rows =
+          await fetchAllPages(postgrestPages(() => _client
+              .from(_table)
+              .select('id')
+              .eq('user_id', userId)
+              .inFilter('category_id', savings)
+              .order('id')));
+      return <String>[for (final Map<String, dynamic> r in rows) r['id'] as String];
+    } catch (error) {
+      throw ErrorMapper.map(error);
+    }
+  }
+
+  /// The claim and EMI rules of [fetchPaidForExpenseIds], read page by page
+  /// when the database's list is as long as one response can hold.
+  Future<Set<String>> _claimExcludedIds(String userId) async {
     try {
       await _resolveCapabilities();
       if (!SchemaCapabilities.treatments) return <String>{};
