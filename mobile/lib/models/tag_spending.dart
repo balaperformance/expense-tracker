@@ -1,3 +1,6 @@
+import '../core/utils/formatters.dart';
+import 'analytics.dart';
+import 'expense.dart';
 import 'tag.dart';
 
 /// One tag's spending in a month, for Home.
@@ -66,4 +69,91 @@ List<TagSpend> tagSpending(
     return a.name.toLowerCase().compareTo(b.name.toLowerCase());
   });
   return result;
+}
+
+/// Which of a tag's expenses its own screen lists: one month (the month Home
+/// shows), all time, or chosen dates — a single day when both ends are the
+/// same day, open-ended when either is left out. The web app's `TagPeriod`.
+class TagPeriod {
+  const TagPeriod.month(DateTime this.month)
+      : kind = TagPeriodKind.month,
+        from = null,
+        to = null;
+
+  const TagPeriod.all()
+      : kind = TagPeriodKind.all,
+        month = null,
+        from = null,
+        to = null;
+
+  const TagPeriod.dates(this.from, this.to)
+      : kind = TagPeriodKind.dates,
+        month = null;
+
+  final TagPeriodKind kind;
+  final DateTime? month;
+  final DateTime? from;
+  final DateTime? to;
+
+  /// The period as inclusive dates; null ends are open. Ends picked the
+  /// wrong way round are read as the range the user meant.
+  ({DateTime? from, DateTime? to}) get range {
+    switch (kind) {
+      case TagPeriodKind.all:
+        return (from: null, to: null);
+      case TagPeriodKind.month:
+        final DateTime m = month!;
+        return (from: DateTime(m.year, m.month, 1), to: DateTime(m.year, m.month + 1, 0));
+      case TagPeriodKind.dates:
+        final DateTime? a = from;
+        final DateTime? b = to;
+        if (a != null && b != null && b.isBefore(a)) return (from: b, to: a);
+        return (from: a, to: b);
+    }
+  }
+
+  /// "November 2026", "All time", "5 Nov 2026", "1 Nov – 15 Nov 2026",
+  /// "From 5 Nov 2026", "Until 5 Nov 2026", "Any date".
+  String get label {
+    switch (kind) {
+      case TagPeriodKind.all:
+        return 'All time';
+      case TagPeriodKind.month:
+        return Formatters.monthYear(month!);
+      case TagPeriodKind.dates:
+        final ({DateTime? from, DateTime? to}) r = range;
+        final DateTime? a = r.from;
+        final DateTime? b = r.to;
+        if (a != null && b != null) {
+          if (a == b) return Formatters.dayMonthYear(a);
+          final String start = a.year == b.year ? Formatters.dayMonth(a) : Formatters.dayMonthYear(a);
+          return '$start – ${Formatters.dayMonthYear(b)}';
+        }
+        if (a != null) return 'From ${Formatters.dayMonthYear(a)}';
+        if (b != null) return 'Until ${Formatters.dayMonthYear(b)}';
+        return 'Any date';
+    }
+  }
+}
+
+enum TagPeriodKind { month, all, dates }
+
+/// A tag screen's figures: the expenses that are spending, newest first,
+/// their total and count.
+class TagExpenses {
+  const TagExpenses({required this.expenses, required this.total, required this.count});
+
+  factory TagExpenses.of(List<Expense> expenses, Set<String> excludedIds) {
+    final List<Expense> spending = personalSpending(expenses, excludedIds)
+      ..sort((Expense a, Expense b) => b.expenseDate.compareTo(a.expenseDate));
+    int cents = 0;
+    for (final Expense e in spending) {
+      cents += (e.amount * 100).round();
+    }
+    return TagExpenses(expenses: spending, total: cents / 100, count: spending.length);
+  }
+
+  final List<Expense> expenses;
+  final double total;
+  final int count;
 }

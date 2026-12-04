@@ -23,6 +23,8 @@ import '../../services/schema_capabilities.dart';
 import '../../widgets/budget_progress_tile.dart';
 import '../../widgets/charts/category_breakdown.dart';
 import '../../widgets/charts/tag_spending_list.dart';
+import '../../models/tag_spending.dart';
+import 'tag_expenses_screen.dart';
 import '../../widgets/charts/monthly_trend_chart.dart';
 import '../../widgets/common/card_carousel.dart';
 import '../../widgets/common/notification_bell.dart';
@@ -359,6 +361,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   tags: data.tagSpending,
                   currency: currency,
                   limit: _topTags,
+                  onTap: (TagSpend tag) => _openTag(tag, data.month),
                 ),
         ),
       ],
@@ -466,6 +469,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     context.read<CategorySpendingProvider>().invalidate();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => CategorySpendingScreen(month: month)),
+    );
+  }
+
+  /// A tag's own expenses, opening on the month Home shows.
+  Future<void> _openTag(TagSpend tag, DateTime month) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TagExpensesScreen(tagId: tag.tagId, tagName: tag.name, month: month),
+      ),
     );
   }
 

@@ -127,6 +127,65 @@ class ExpenseRepository {
     }
   }
 
+  /// Expense ids per request when reading a tag's expenses: each is a
+  /// 36-character uuid in the URL.
+  static const int _tagBatch = 100;
+
+  /// Every expense carrying one tag (migration 006), newest first — between
+  /// [from] and [to] (inclusive) when given, all time otherwise. The tag's
+  /// links are read first, then their expenses in batches. Empty before 006.
+  Future<List<Expense>> fetchForTag({
+    required String userId,
+    required String tagId,
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    try {
+      await _resolveCapabilities();
+      if (!SchemaCapabilities.tags) return const <Expense>[];
+      final List<Map<String, dynamic>> links =
+          await fetchAllPages(postgrestPages(() => _client
+              .from('expense_tags')
+              .select('expense_id')
+              .eq('user_id', userId)
+              .eq('tag_id', tagId)
+              .order('expense_id')));
+      final List<String> ids = <String>[
+        for (final Map<String, dynamic> row in links) row['expense_id'] as String,
+      ];
+      final List<List<String>> batches = <List<String>>[
+        for (int i = 0; i < ids.length; i += _tagBatch)
+          ids.sublist(i, i + _tagBatch < ids.length ? i + _tagBatch : ids.length),
+      ];
+      final List<List<Map<String, dynamic>>> pages = await Future.wait(
+        batches.map((List<String> batch) {
+          PostgrestFilterBuilder<List<Map<String, dynamic>>> query = _client
+              .from(_table)
+              .select(_select)
+              .eq('user_id', userId)
+              .inFilter('id', batch);
+          if (from != null) {
+            query = query.gte('expense_date', AppDateUtils.toDateString(from));
+          }
+          if (to != null) {
+            query = query.lte('expense_date', AppDateUtils.toDateString(to));
+          }
+          return query;
+        }),
+      );
+      final List<Expense> expenses = <Expense>[
+        for (final List<Map<String, dynamic>> page in pages) ...page.map(Expense.fromMap),
+      ];
+      expenses.sort((Expense a, Expense b) {
+        final int byDate = b.expenseDate.compareTo(a.expenseDate);
+        return byDate != 0 ? byDate : a.id.compareTo(b.id);
+      });
+      return expenses;
+    } catch (error) {
+      throw ErrorMapper.map(error);
+    }
+  }
+
   /// Every expense in one expense group (migration 026), newest first. Empty
   /// before the migration.
   Future<List<Expense>> fetchForGroup({

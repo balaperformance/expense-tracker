@@ -7,6 +7,7 @@ import '../models/expense_filter.dart';
 import '../models/frequent_expense.dart';
 import '../models/receivable.dart';
 import '../models/tag.dart';
+import '../models/tag_spending.dart';
 import '../repositories/expense_repository.dart';
 import '../repositories/receivable_repository.dart';
 import '../repositories/tag_repository.dart';
@@ -363,6 +364,22 @@ class ExpenseProvider extends AsyncProvider {
     } catch (_) {
       return null;
     }
+  }
+
+  /// One tag's expenses over [period] (Home's Spending by tag → a tag), with
+  /// the figures: only spending is listed and counted, so a month's total is
+  /// the one on Home. Read-only, outside [guard]; throws when it cannot read.
+  Future<TagExpenses> tagExpenses({
+    required String userId,
+    required String tagId,
+    required TagPeriod period,
+  }) async {
+    final ({DateTime? from, DateTime? to}) range = period.range;
+    final List<Object> read = await Future.wait<Object>(<Future<Object>>[
+      _repository.fetchForTag(userId: userId, tagId: tagId, from: range.from, to: range.to),
+      _repository.fetchPaidForExpenseIds(userId: userId),
+    ]);
+    return TagExpenses.of(read[0] as List<Expense>, read[1] as Set<String>);
   }
 
   /// One saved expense, to open it from elsewhere; null when it has been

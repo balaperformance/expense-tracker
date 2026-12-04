@@ -237,6 +237,26 @@ void main() {
       expect(find.textContaining('#tag'), findsNWidgets(5));
     });
 
+    testWidgets('a tapped tag opens its own expenses', (WidgetTester tester) async {
+      final List<String> opened = <String>[];
+      tester.view.physicalSize = const Size(720, 2400);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: TagSpendingList(
+            tags: tagsN(3),
+            currency: 'INR',
+            limit: 5,
+            onTap: (TagSpend tag) => opened.add(tag.tagId),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('#tag1'));
+      expect(opened, <String>['t1']);
+    });
+
     testWidgets('five tags or fewer need no toggle', (WidgetTester tester) async {
       await pump(tester, tagsN(5));
       expect(find.textContaining('#tag'), findsNWidgets(5));

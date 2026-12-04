@@ -20,11 +20,15 @@ class TagSpendingList extends StatefulWidget {
     required this.tags,
     required this.currency,
     this.limit,
+    this.onTap,
   });
 
   final List<TagSpend> tags;
   final String currency;
   final int? limit;
+
+  /// A tag tapped: its own expenses (Home → the tag's screen).
+  final ValueChanged<TagSpend>? onTap;
 
   @override
   State<TagSpendingList> createState() => _TagSpendingListState();
@@ -44,7 +48,11 @@ class _TagSpendingListState extends State<TagSpendingList> {
       children: <Widget>[
         for (int i = 0; i < shown.length; i++) ...<Widget>[
           if (i > 0) const SizedBox(height: AppSpacing.md),
-          _TagRow(spend: shown[i], currency: widget.currency),
+          _TagRow(
+            spend: shown[i],
+            currency: widget.currency,
+            onTap: widget.onTap == null ? null : () => widget.onTap!(shown[i]),
+          ),
         ],
         if (folds) ...<Widget>[
           const SizedBox(height: AppSpacing.md),
@@ -65,13 +73,31 @@ class _TagSpendingListState extends State<TagSpendingList> {
 }
 
 class _TagRow extends StatelessWidget {
-  const _TagRow({required this.spend, required this.currency});
+  const _TagRow({required this.spend, required this.currency, this.onTap});
 
   final TagSpend spend;
   final String currency;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final Widget row = _row(context);
+    if (onTap == null) return row;
+    return Semantics(
+      button: true,
+      label: '#${spend.name}: see its expenses',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          child: row,
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final Color tone = theme.colorScheme.primary;
     final int n = spend.count;
